@@ -6,6 +6,9 @@ authors:
   - family-names: Peddapudi
     given-names: Bhargava Chary
     orcid: "https://orcid.org/0009-0002-8523-8415"
+license:
+  - MIT
+  - CC-BY-4.0
 repository-code: "https://github.com/pedapudibhargav/vector-drift-study"
 url: "https://pedapudibhargav.github.io/vector-drift-study/"
 keywords:

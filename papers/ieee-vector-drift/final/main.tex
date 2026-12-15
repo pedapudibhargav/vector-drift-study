@@ -1,0 +1,645 @@
+% !TEX program = pdflatex
+% IEEE Access manuscript (target 8--20 double-column pages).
+% Uses official ieeeaccess.cls from ACCESS_latex_template_20260513.
+%
+\documentclass{ieeeaccess}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{textcomp}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+% Allow line breaks after underscores in long \texttt identifiers (text mode only).
+\makeatletter
+\DeclareRobustCommand{\_}{\ifmmode\nfss@text{\textunderscore}\else\textunderscore\allowbreak\fi}
+\makeatother
+\setlength{\emergencystretch}{2em}
+% ieeeaccess.cls uses a Formata-specific series ``n''; map it to medium Courier for \texttt.
+{\fontencoding{T1}\fontfamily{pcr}\selectfont}
+\DeclareFontShape{T1}{pcr}{n}{n}{<->ssub * pcr/m/n}{}
+\DeclareFontShape{T1}{pcr}{n}{it}{<->ssub * pcr/m/it}{}
+\usepackage{graphicx}
+% hyperref is loaded by ieeeaccess.cls — do not load again
+
+
+% Generated tables: shrink a tabular only when it is wider than the available width.
+\newsavebox{\fitbox}
+\newcommand{\fitcolumn}[1]{\sbox{\fitbox}{#1}\ifdim\wd\fitbox>\columnwidth\resizebox{\columnwidth}{!}{\usebox{\fitbox}}\else\usebox{\fitbox}\fi}
+\hyphenation{OpenAI}
+\newcommand{\fittext}[1]{\sbox{\fitbox}{#1}\ifdim\wd\fitbox>\textwidth\resizebox{\textwidth}{!}{\usebox{\fitbox}}\else\usebox{\fitbox}\fi}
+\begin{document}
+\history{Date of publication xxxx 00, 0000, date of current version xxxx 00, 0000.}
+\doi{10.1109/ACCESS.2026.DOI}
+
+\title{Vector Retrieval Drift under Corpus Growth: A Controlled Empirical Study with Metadata Filtering on EnterpriseRAG-Bench}
+
+\author{\uppercase{Bhargava Chary Peddapudi}\authorrefmark{1},
+\IEEEmembership{Member, IEEE}}
+\address[1]{Independent Researcher, San Francisco Bay Area, CA, USA (e-mail: pedapudibhargav@gmail.com)}
+\tfootnote{This work has no external funding to declare, and the author has no conflicts of interest to disclose. ORCID: {\urlstyle{same}\url{https://orcid.org/0009-0002-8523-8415}}.}
+\corresp{Corresponding author: Bhargava Chary Peddapudi (e-mail: pedapudibhargav@gmail.com).}
+
+\markboth
+{Peddapudi: Vector Retrieval Drift under Corpus Growth}
+{Peddapudi: Vector Retrieval Drift under Corpus Growth}
+
+\begin{abstract}
+Enterprise retrieval-augmented generation (RAG) systems often find documents by dense vector search, and their collections keep growing. We measure how often previously retrieved answer documents drop out of the top ten results as the collection grows. On EnterpriseRAG-Bench, every labeled answer document stays in the corpus while other documents are added, from $5{,}000$ to $100{,}000$ documents, and every result comes from exact (brute-force) search. With OpenAI \texttt{text-embedding-3-small}, the share of questions with a labeled answer document in the top ten (labeled Hit@10) falls from $79.5\%$ to $58.5\%$. With Amazon Titan Text Embeddings V2 it falls from $78.5\%$ to $61.0\%$. A source-type filter that always selects the correct sources raises labeled Hit@10 by $7$ to $12$ percentage points up to $100{,}000$ documents. Fusion of dense and keyword (BM25) rankings raises it by $11$ to $15$ points. Both mitigate the decline, but neither removes it. Under uniform routing errors that send a query only to sources without an answer document, the filter's gain is lost at error rates of $9$ to $13\%$. We also show that, in PostgreSQL with pgvector, an index setting does not determine whether an approximate or an exact search runs; the query planner decides, and this can produce spurious effects. On a dedicated approximate index, search added about $5$ points of loss at $100{,}000$ documents. The results concern labeled retrieval on one synthetic benchmark with two embedding models. Teams should track retrieval quality on a fixed question set as their corpus grows and check which search ran.
+\end{abstract}
+
+% IEEE Access: 3--10 keywords. All terms are preferred entries in the January 2026 IEEE Thesaurus.
+\begin{keywords}
+Benchmark testing, Information retrieval, Metadata, Nearest neighbor methods, Retrieval augmented generation, Scalability, Semantic search
+\end{keywords}
+
+\titlepgskip=-15pt
+\maketitle
+
+\section{Introduction}
+\label{sec:introduction}
+\PARstart{E}{nterprise} retrieval-augmented generation (RAG) systems usually embed documents into a vector index and retrieve the nearest neighbors of a question for the generator~\cite{lewis2020rag,karpukhin2020dpr}. Organizations add content continuously, so the number of indexed documents $N$ grows even when the documents that answer existing questions stay in the index. Retrieval quality can then fall without any change in the labels. We call this effect \emph{vector retrieval drift under corpus growth}.
+
+Prior scaling work in information retrieval (IR) mostly varies training data or \emph{model} size~\cite{ni2021large,fang2024drscale}. Another line enlarges the retrieval corpus to improve end-to-end RAG, because more documents can supply missing answers~\cite{lessllm2025docs}. That result does \emph{not} imply that first-stage retrieval of labeled answers improves with $N$ when the answers are already indexed: added coverage and added competition are different effects. Earlier work showed that dense retrieval can degrade faster than sparse retrieval as an index grows (Sec.~\ref{sec:related}). Controlled measurements of this effect for enterprise documents and commercial embedding models remain scarce. Recent systems studies examine filtered search in production vector databases, including PostgreSQL with the pgvector extension~\cite{amanbayev2026fanns,lu2026pgfvs}, and unequal recall across queries~\cite{shahri2026rcheck}. Industry reports treat metadata filtering as a practical first-stage remedy~\cite{ragfusion2026}.
+
+\paragraph{Study design.}
+We use \emph{gold-anchor pinning}: every labeled answer (gold) document of the benchmark is placed in the corpus at every size, and only other documents (distractors) are added as the corpus grows. The questions, their labels, and all embeddings stay fixed, the corpora are nested, and every headline number comes from exact cosine search. Under this design, adding documents can only keep or worsen the rank of a question's best gold document; it cannot improve it. The study therefore measures \emph{how much} retrieval worsens, not whether it does. On our primary bank of $200$ questions, $159$ questions have a gold document in the top ten at $5\text{k}$ documents and $117$ at $100\text{k}$. Of the $42$ lost hits, $34$ still have a gold document within rank $100$, so deeper candidate retrieval with a reranker could still recover them; $8$ fall beyond rank $100$ (Sec.~\ref{sec:exactladder}).
+
+\paragraph{Research questions.}
+\begin{enumerate}
+\item[\textbf{RQ1}] How much do labeled Hit@$k$ and document recall decline as $N$ grows, under gold-anchor pinning and exact search?
+\item[\textbf{RQ2}] Does Okapi BM25 decline as much when it indexes exactly the text that the dense model embedded?
+\item[\textbf{RQ3}] How much does an oracle source-type filter add over an exact unfiltered baseline, does the gain change with $N$, and how much survives routing errors?
+\item[\textbf{RQ4}] Does the decline repeat with a second embedder (Amazon Titan Text Embeddings V2), and within what margin are the two declines equivalent?
+\item[\textbf{RQ5}] How much loss does an approximate nearest-neighbor (ANN) index, here a hierarchical navigable small world (HNSW) graph, add, and can one assume which search mode produced a reported number?
+\end{enumerate}
+
+\paragraph{Summary of experiments.}
+Table~\ref{tab:roadmap} lists each experiment, the question it answers, and its headline result. All results are labeled Hit@10 from exact search unless the table says otherwise.
+
+\begin{table}[t]
+\caption{Experiments, the questions they answer, and their headline results (labeled Hit@10, exact search, OpenAI, primary bank, $5\text{k}{\to}100\text{k}$ documents, unless stated).}
+\label{tab:roadmap}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\columnwidth}>{\raggedright\arraybackslash}p{0.33\columnwidth}>{\raggedright\arraybackslash}p{0.36\columnwidth}@{}}
+\toprule
+Experiment (Sec.) & Question & Headline result \\
+\midrule
+Exact ladder (\ref{sec:exactladder}) & How much does retrieval decline? & $0.795{\to}0.585$, drop $0.210$ \\
+Titan V2 (\ref{sec:titan}) & Does it repeat with a second embedder? & Drop $0.175$; equivalent within $\pm0.10$ \\
+Banks and schedules (\ref{sec:robust}) & Does it depend on the bank or arrival order? & Drops $0.200$ to $0.250$ \\
+Chunked documents (\ref{sec:robust}) & Does chunking change it? & Drop $0.205$; no change detected \\
+BM25 (\ref{sec:bm25}) & Does keyword search decline as much? & Drop $0.125$; smaller than OpenAI's \\
+Oracle filter (\ref{sec:lift}) & How much does filtering add? & About $+0.08$ up to $100\text{k}$; decline remains \\
+Routing errors (\ref{sec:routing}) & How accurate must the router be? & Break-even at $9$ to $13\%$ uniform, wholly wrong routing \\
+Fusion (\ref{sec:rrf}) & Does dense--BM25 fusion help? & $+0.135$ over dense, $+0.035$ over BM25 at $100\text{k}$; decline remains \\
+Label audit (\ref{sec:threats}) & Do displacing documents also answer? & Stricter two-judge audit: none of $420$ fully answering \\
+Search-mode audit (\ref{sec:planner}) & Which search actually ran? & Planner chose exact or HNSW; caused a spurious $+0.075$ \\
+Per-size HNSW (\ref{sec:perN}) & How much does an ANN index add? & $0.005$ to $0.050$ extra loss at $\mathrm{ef\_search}{=}200$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item A reproducible gold-pinned scale-ladder protocol on EnterpriseRAG-Bench~\cite{sun2026erb}, with exact search as the primary measurement, a documented document pool, several distractor schedules, and question banks of $200$ and $400$ questions.
+\item Exact-search decline curves for two commercial embedders, with paired bootstrap confidence intervals (CIs) and an equivalence analysis of the two declines.
+\item Measurements of two mitigations against an exact baseline: an oracle source-type filter, with a simulation of routing errors, and dense--BM25 rank fusion. A like-for-like BM25 control and a chunked-document control complete the picture.
+\item A search-mode audit showing that the PostgreSQL planner, not the pgvector \texttt{ef\_search} setting, decides whether an exact scan or an HNSW search runs, and a per-size HNSW study of recall, latency, and memory.
+\item A fail-closed validation harness, released code and data, and a list of corrections to the earlier public release of this study (Appendix~\ref{app:corrections}).
+\end{itemize}
+
+\paragraph{Scope.}
+The benchmark is synthetic. Our primary bank includes $39$ metadata-dependent questions that the benchmark maintainers publish separately from the $500$ core questions and exclude from the core benchmark~\cite{sun2026erb}. The $400$-question bank contains the $200$ primary questions, so it is not an independent replication. All conclusions concern labeled Hit@$k$, that is, retrieval of the documents that the benchmark labels as answers.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Model- versus Corpus-Side Scaling}
+Dense passage retrieval~\cite{karpukhin2020dpr} and dual encoders~\cite{ni2021large} established neural first-stage retrieval. Fang \emph{et al.}~\cite{fang2024drscale} fit power laws in retriever parameters and annotations. Zero-shot benchmarks~\cite{thakur2021beir} and embedding leaderboards~\cite{muennighoff2023mteb} compare retrievers on fixed corpora; they do not vary $N$ while holding labels fixed.
+
+Most directly related, Reimers and Gurevych~\cite{reimers2021curse} prove, and confirm on MS MARCO, that dense retrieval degrades faster than BM25 as an index grows from the relevant passages to $8.8$M passages. They use exact search and bi-encoders trained for that corpus. Their crossover, where BM25 overtakes dense retrieval, appears only between $10^6$ and $8.8{\times}10^6$ passages for models trained without hard negatives. We study the same pressure in a setting closer to enterprise deployment: off-the-shelf commercial embedders, a production vector database (pgvector), and a company-document benchmark. We differ in four ways. (i)~The corpus grows by nested additions around pinned gold documents, with the pool and source mix documented. (ii)~Every headline number comes from exact search, and a planner audit shows how results labeled approximate can silently include exact scans (Sec.~\ref{sec:planner}). (iii)~Two embedders are compared with an explicit equivalence margin (Sec.~\ref{sec:titan}). (iv)~We measure what remedies recover: an oracle metadata filter against an exact baseline, the loss under routing errors, and dense--BM25 fusion (Secs.~\ref{sec:lift}, \ref{sec:routing}, \ref{sec:rrf}). Unlike their crossover result, BM25 leads the dense embedders at every size in point estimate here, although the paired intervals include zero at the smaller sizes (Sec.~\ref{sec:bm25}). Weller \emph{et al.}~\cite{weller2025limits} show that the number of top-$k$ document subsets that a single-vector embedding can return is limited by its dimension, a possible cause of dense degradation that we do not test. Our protocol freezes the embedder and keeps gold documents present, which separates crowding from coverage~\cite{lessllm2025docs}.
+
+\subsection{ANN Systems and Filtered Search}
+HNSW~\cite{malkov2018hnsw} underpins many production vector databases. Alternatives include quantization- and disk-based indexes such as FAISS~\cite{johnson2021faiss} and DiskANN~\cite{subramanya2019diskann}, and ANN-Benchmarks~\cite{aumuller2020annb} standardizes recall--throughput comparisons at fixed dataset sizes. Milvus~\cite{wang2021milvus} supports attribute-filtered search, Filtered-DiskANN~\cite{gollapudi2023filtered} builds label-aware graph indexes, and Pan \emph{et al.}~\cite{pan2024vdbms} survey vector database systems. ACORN~\cite{patel2024acorn} extends HNSW so that search stays effective under arbitrary filters. Recent work compares filtering strategies in FAISS, Milvus, and pgvector~\cite{amanbayev2026fanns}, shows that filtered search inside PostgreSQL behaves differently from specialized libraries~\cite{lu2026pgfvs}, and documents unequal recall across queries under mean-recall targets~\cite{shahri2026rcheck}. These studies motivate reporting Hit@$k(N)$ under fixed ANN settings and treating metadata filters as experimental conditions.
+
+Filtered search matters in enterprise RAG, where queries carry tenant, product, or document-type constraints. An oracle filter measures the benefit of perfect filter prediction. As each partition grows, the same crowding pressure returns inside it, which $\Delta_{\mathrm{meta}}(N)$ quantifies.
+
+\subsection{Enterprise RAG Evaluation}
+EnterpriseRAG-Bench~\cite{sun2026erb} provides company-internal-style documents and questions with expected document identifiers. Industry deployments report knowledge-base Hit@$k$ with metadata scoping~\cite{ragfusion2026}. We use the benchmark's labels for a retrieval-only scale ladder. This complements end-to-end answer scoring, such as reference-free RAG evaluation~\cite{es2024ragas}, and the designs catalogued in RAG surveys~\cite{gao2023ragsurvey}. Sparse-versus-dense scaling comparisons~\cite{zeng2025sparse} motivate our lexical baseline. Our evaluation stops at labeled document retrieval; generation, citation, and multi-hop reasoning inherit first-stage failures but add judge noise.
+
+\subsection{Positioning}
+Reimers and Gurevych~\cite{reimers2021curse} established that dense retrieval can degrade faster than BM25 as an index grows under exact search. Our contribution on that point is incremental. It lies in the enterprise setting, the controls and audits (notably the search-mode audit), and the measurement of what metadata filtering and hybrid fusion recover.
+
+
+\section{Problem Formulation}
+\label{sec:problem}
+Let $\mathcal{D}_N$ be a corpus of $N$ documents with fixed embeddings $\mathbf{e}(d)\in\mathbb{R}^{D}$. For query $q$ with gold set $G(q)\subseteq\mathcal{D}_N$, a retriever returns $R_k(q)\subset\mathcal{D}_N$ of size $k$. We measure
+\begin{align}
+\mathrm{Hit@}k &= \mathbf{1}\!\left[G(q)\cap R_k(q)\neq\emptyset\right], \\
+\mathrm{DocRecall@}k &= |G(q)\cap R_k(q)|/|G(q)|, \\
+\mathrm{MRR@10} &= 1/\min\{i\le10: r_i\in G(q)\},
+\end{align}
+where $r_i$ is the $i$-th document of $R_k(q)$. Each metric is averaged over the question bank $\mathcal{Q}$. MRR@10 (mean reciprocal rank at ten) is $0$ when no gold document is in the top ten; we write MRR for short. Differences in tables are computed from unrounded values, so a displayed difference can differ from its rounded parts by $0.001$.
+
+\paragraph{Scale construction.}
+Let $A$ be the number of gold anchors, that is, the documents in the union of the gold sets $G(q)$ of all eligible questions ($A{=}627$; Sec.~\ref{sec:pool}). The anchors receive the ranks $0$ to $A{-}1$. The other embedded documents, the distractors, follow in a seeded round-robin order over \texttt{source\_type} strata (seed $42$). The corpus at scale $N$ is $\{d:\mathrm{scale\_rank}(d)<N\}$, so the corpora are nested (Algorithm~\ref{alg:ladder}). This matches an enterprise in which answer documents stay indexed while the corpus grows. The round-robin exhausts small sources early, so the source mix of the distractors changes along the ladder. Sec.~\ref{sec:robust} therefore repeats the study with other orderings.
+
+\paragraph{Conditions.}
+(1)~\textbf{raw}: cosine search over all $d$ with $\mathrm{scale\_rank}<N$. (2)~\textbf{meta\_in}, the oracle filter (``meta'' in the text): the same search, restricted to documents whose \texttt{source\_type} is one of the types listed for the question. It models an \emph{idealized} router that never errs; Sec.~\ref{sec:routing} relaxes this. On the primary bank the listed types equal the source types of the gold documents. On the $400$-question bank they do so for all but one question, which changes document recall by $1/1200$ and leaves Hit@10 and MRR unchanged. (3)~\textbf{meta\_first}: the filter of the earlier release, which kept only the first listed type (Appendix~\ref{app:legacy}). Unless stated otherwise, \emph{all conditions use exact search} (Sec.~\ref{sec:setup}).
+
+\paragraph{Trend fits and lift constancy.}
+We fit $\mathrm{Hit@}k(N)\approx a+b\ln N$ as a descriptive trend on this ladder; a negative $b$ is a decline. The oracle lift is
+\begin{equation}
+\Delta_{\mathrm{meta}}(N)=\mathrm{Hit@10}_{\mathrm{meta}}(N)-\mathrm{Hit@10}_{\mathrm{raw}}(N),
+\end{equation}
+with both terms measured by exact search, so that approximate-search loss cannot inflate the lift. To test whether the lift changes with $N$, we report $\Delta_{\mathrm{meta}}(100\text{k})-\Delta_{\mathrm{meta}}(5\text{k})$ and the slope of $\Delta_{\mathrm{meta}}$ against $\log_{10}N$, each with a paired bootstrap interval.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Dataset, Document Pool, and Questions}
+\label{sec:pool}
+EnterpriseRAG-Bench (ERB) v1.0.0~\cite{sun2026erb} is a synthetic benchmark of company-internal documents from nine sources. It provides $500$ core questions (\texttt{questions.jsonl}) and $100$ supplemental metadata-dependent questions (\texttt{extra\_questions.jsonl}), which the maintainers exclude from the core benchmark. Each question lists its expected (gold) document identifiers and source types. Table~\ref{tab:qbank} reconciles the counts. We drop the $30$ core questions of types \texttt{high\_level} and \texttt{info\_not\_found}, which have no gold documents. We then drop $108$ questions ($98$ core, $10$ supplemental) with a gold document missing from our extracted pool. This leaves $462$ eligible questions ($372$ core, $90$ supplemental), whose gold sets together contain the $A{=}627$ gold anchors.
+
+The \textbf{primary bank} is a sample of $200$ eligible questions, stratified by \texttt{question\_type} (seed $42$). It spans nine types (largest: basic $63$, semantic $45$, metadata $39$) and contains $161$ core and $39$ supplemental questions. Its gold sets contain $272$ of the $627$ anchors; the other anchors belong to questions outside the bank but stay pinned, so that all banks share one ladder. A \textbf{400-question bank} adds $200$ further stratified questions to the primary $200$ (Sec.~\ref{sec:robust}). Query embeddings are cached under a key that includes the question type, because the same identifier occurs in both question files (artifact \texttt{lift\_by\_question\_source\_primary200}).
+
+\begin{table}[t]
+\caption{Question-bank reconciliation, from the benchmark question files to the primary bank.}
+\label{tab:qbank}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Step & Core & Supplemental & Total \\
+\midrule
+Questions in the file & $500$ & $100$ & $600$ \\
+Without gold documents (dropped) & $30$ & $0$ & $30$ \\
+Gold document missing from pool (dropped) & $98$ & $10$ & $108$ \\
+Eligible questions & $372$ & $90$ & $462$ \\
+Primary bank (stratified sample) & $161$ & $39$ & $200$ \\
+\midrule
+\multicolumn{4}{@{}l}{Gold anchors pinned: $627$ (all eligible questions); in the primary bank: $272$}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Document pool.}
+The benchmark contains $511{,}962$ documents. We downloaded and extracted $184{,}966$ manifest entries, which hold $184{,}963$ distinct documents: the $627$ gold anchors and $184{,}336$ distractors. The main ladders use the first $99{,}998$ documents of the schedule below ($627$ anchors and $99{,}371$ distractors). We embedded the rest of the pool later for the full-pool ladders of Sec.~\ref{sec:robust}. The extracted pool is the part of the benchmark that we downloaded, not a designed sample. Gmail and Slack are each cut at $40{,}000$ documents. The other seven sources are complete except for four documents missing from the extraction, and Confluence has three duplicated entries. The duplicates do not affect any result: exact search on a byte copy of the original database and on a fresh restore returns identical lists in all $4{,}800$ compared cases (Appendix~\ref{app:exec}). The results therefore describe growth within the extracted pool, not within the full benchmark.
+
+\paragraph{Distractor schedule.}
+Gold anchors take ranks $0..626$. Distractors are shuffled within each \texttt{source\_type} (seed $42$) and then drawn in round-robin order over the nine sources. Small sources are therefore exhausted early (Confluence at rank $\approx$46k, Jira $\approx$54k, GitHub $\approx$68k, Fireflies $\approx$80k) and the mixture changes along the ladder: at $5\text{k}$ each source contributes $10$--$14\%$ of the corpus, at $100\text{k}$ Confluence, Jira, GitHub, and Fireflies contribute $5$, $6$, $8$, and $10\%$ and the other five $14\%$ each (Table~\ref{tab:pool}). These four exhausted sources hold $113$ of the $200$ primary questions under their first listed type, so the schedule is not neutral for the metadata condition. We therefore repeat the study under uniform-random orderings of the same embedded documents (Sec.~\ref{sec:robust}).
+
+\input{generated/tab_pool}
+
+\subsection{Search Execution and Environment}
+\label{sec:exec}
+\paragraph{Primary measurement: exact search.}
+All headline numbers use exact cosine search: \texttt{ORDER BY embedding <=> q, doc\_id LIMIT 10} over one table, with the predicate $\mathrm{scale\_rank}<N$ (and, for the oracle filter, a \texttt{source\_type} predicate). Index and bitmap scans are disabled for the session, so PostgreSQL scans and sorts the rows. Exact search is deterministic and does not depend on how an index was built, which is why it is the primary measurement. For each embedder and condition, \texttt{EXPLAIN} on probe queries at three sizes confirms that no HNSW index scan occurred. The harness repeats this check for every result file that claims a search mode.
+
+\paragraph{Approximate search.}
+pgvector~\cite{pgvector} HNSW indexes use $m{=}16$, $\mathrm{ef\_construction}{=}64$, and cosine distance. We study two configurations. The \emph{single-index} configuration of the earlier release uses one HNSW graph over the whole table ($103{,}033$ OpenAI rows and $99{,}998$ Titan rows), queried with $\mathrm{ef\_search}{=}200$ and a predicate $\mathrm{scale\_rank}<N$. The \emph{per-size} configuration uses, for every size $N$, a separate table of exactly the first $N$ documents with its own index, as in deployment (Sec.~\ref{sec:perN}). In both configurations PostgreSQL decides for each statement whether to use the index or an exact scan (Sec.~\ref{sec:planner}). Appendix~\ref{app:exec} gives the remaining settings.
+
+\paragraph{Environment.}
+PostgreSQL~16.15 and pgvector~0.8.6 ran in a Docker container (aarch64 Linux, 14 CPU cores, $7.75$~GiB) on an Apple M4 Pro host with 48~GiB of memory. The exact ladders and per-size indexes ran on a fresh restore of the released database dumps (\texttt{shared\_buffers}${=}2$~GB). A frozen byte copy of the original database (default $128$~MB buffers; $8.3\times10^5$ in-place row updates and no manual \texttt{VACUUM} or \texttt{ANALYZE}) served to reproduce and explain the earlier HNSW numbers.
+
+\subsection{Embedders, Text, and Truncation}
+The primary embedder is OpenAI \texttt{text-embedding-3-small} ($D{=}1536$)~\cite{openai2024embed}. The secondary embedder is Amazon Titan Text Embeddings V2 (\texttt{amazon.titan-embed-text-v2:0}, $D{=}1024$, unit-normalized)~\cite{aws2024titan}, stored in a separate table of the same design. Each document is embedded once as a whole (title plus body). The gold labels are document identifiers, so a hit is a direct membership test; Sec.~\ref{sec:robust} reports a chunked control. Inputs beyond a model's limit were truncated at the end: $11$ documents at $8{,}191$ tokens for OpenAI, and $90$ documents, $5$ of them gold anchors, at a $24{,}000$-character cap for Titan. Table~\ref{tab:doclen} gives the length distribution of the ladder documents and of the gold documents.
+
+\input{generated/tab_doclen}
+
+\subsection{Ladder, Metrics, and Confidence Intervals}
+The ladder sizes are $N\in\{5\text{k},10\text{k},15\text{k},20\text{k},25\text{k},40\text{k},50\text{k},75\text{k},100\text{k}\}$, and the evaluation depth is $k{=}10$. Every run stores the retrieved list and scores of every question, so metrics, invariants, and statistics can be recomputed from the lists alone. Intervals are percentile bootstrap intervals~\cite{efron1993bootstrap} over questions ($B{=}10{,}000$, seed $42$). Differences between conditions, sizes, or embedders resample the same questions for both terms (paired). We report two-sided $95\%$ intervals for drops, lifts, and levels, and $90\%$ intervals for equivalence tests. The intervals are not adjusted for multiple comparisons, so ``significant'' means only that an interval excludes zero.
+
+\begin{algorithm}[t]
+\caption{Gold-pinned exact-search scale ladder}
+\label{alg:ladder}
+\begin{algorithmic}[1]
+\Require Documents $\mathcal{D}$, question bank $\mathcal{Q}$, scales $\mathcal{N}$, conditions $\{\mathrm{raw},\mathrm{meta}\}$
+\State Assign gold anchors ranks $0..A{-}1$; order the distractors (round-robin over \texttt{source\_type}, uniform random, or composition-proportional; seeded)
+\State Embed each $d\in\mathcal{D}$ once and each question once (vectors cached and fingerprinted)
+\For{$N\in\mathcal{N}$}
+  \State Restrict the searchable set to $\{d:\mathrm{scale\_rank}(d)<N\}$
+  \For{condition $c\in\{\mathrm{raw},\mathrm{meta}\}$}
+    \For{question $q\in\mathcal{Q}$}
+      \State Exact top-$k$ by cosine under $c$ (ties by identifier); store the list and scores; record Hit@1/5/10, DocRecall@10, MRR
+    \EndFor
+  \EndFor
+\EndFor
+\State Check list invariants (containment, nested corpora, score monotonicity) and the execution plans
+\State Bootstrap intervals; $\Delta_{\mathrm{meta}}(N)$ with paired intervals; fit $a+b\ln N$; test lift change and equivalence
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Validation Layers}
+Primary claims rest on labeled IR metrics (L1). Integrity checks (L2) cover unique evaluation identifiers, Hit@$k$ as gold membership in the top $k$, empty retrievals, embedding coverage, list invariants, and the harness of Appendix~\ref{app:integrity}. Two model-judged audits of the earlier release remain secondary and carry no weight in any result: (L3) an exploratory \texttt{gpt-4o-mini} relevance score on a $40$-question subsample, and (L4) a \texttt{gpt-4o}-assisted audit of $62$ high-priority rows. L4 judged the gold text adequate to answer the question on $49$ rows and inadequate on $13$; a manual spot-check of $10$ rows agreed with the model on $9$ (artifacts \texttt{L4\_LLM\_TRANSPARENCY} and \texttt{L4\_SPOTCHECK\_HUMAN}). Some gold labels are therefore loose; this is not human labeling of all rows. The label audit of Sec.~\ref{sec:threats} is a model-judged sensitivity check.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Exact-Search Ladder (Primary Result)}
+\label{sec:exactladder}
+\emph{Labeled retrieval declines steadily as the corpus grows.} Table~\ref{tab:exact200} and Fig.~\ref{fig:curves} give the primary result, exact cosine search over the gold-pinned ladder. Raw Hit@10 falls from $0.795$ at $5\text{k}$ to $0.585$ at $100\text{k}$, a drop of $0.210$ with a paired bootstrap $95\%$ interval of $[0.155,0.270]$ (Table~\ref{tab:drift}). Hit@1 falls from $0.600$ to $0.340$ and MRR from $0.658$ to $0.408$.
+
+Rank-sensitive metrics lose the most in relative terms: Hit@1 loses $43\%$ and MRR $38\%$ of their $5\text{k}$ values, against $26\%$ for Hit@10. The number of questions with no gold document in the top ten rises from $41$ to $83$ of $200$. Among the hits, the mean gold rank moves only from $1.86$ to $2.61$. The dominant failure is therefore a gold document that leaves the top ten, not one that slides within it. Capacity reports should publish Hit@1 and MRR next to Hit@10.
+
+As explained in Sec.~\ref{sec:introduction}, the design permits only a decline; the result is its size. DocRecall@10 tracks Hit@10 closely because most questions have one or two gold documents. The $400$-question bank gives the same picture ($0.7725{\to}0.5675$, drop $0.205$, $[0.1675,0.2450]$). Amazon Titan V2 on the same pins declines by $0.175$ ($0.785{\to}0.610$, $[0.125,0.230]$; Sec.~\ref{sec:titan} and Appendix~\ref{app:titan}).
+
+\input{generated/tab_exact_openai}
+
+\input{generated/tab_drift_summary}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig1_exact_hit_vs_logN.pdf}
+\caption{OpenAI arm, exact search: raw and oracle-filtered (\texttt{meta\_in}) Hit@10 and raw Hit@1 versus corpus size $N$ (log scale), with the log-linear fit of raw Hit@10 (dashed). Shaded band: bootstrap $95\%$ interval on raw Hit@10. The vertical axis starts at $0.25$.}
+\label{fig:curves}
+\end{figure}
+
+\paragraph{Rank depth.}
+The stored exact top-$100$ lists show where the displaced gold documents go. Hit@$20$, Hit@$50$, and Hit@$100$ fall from $0.835$, $0.890$, and $0.940$ at $5\text{k}$ to $0.640$, $0.690$, and $0.755$ at $100\text{k}$. For the $42$ questions that lose their top-ten hit, the best gold document is within rank $20$ for $11$ questions, within rank $50$ for $21$, and within rank $100$ for $34$ (median rank $29.5$ among these $34$). The other $8$ fall beyond rank $100$. A perfect reranker over the top $100$ could therefore recover at most $34$ of the $42$ lost hits.
+
+\subsection{Scaling Fits}
+\label{sec:fits}
+The log-linear fits describe the nine ladder points; they are not scaling laws. For raw OpenAI Hit@10 the slope is $b{=}{-}0.068$ per unit $\ln N$ ($95\%$ bootstrap interval $[-0.088,-0.050]$, $R^2{=}0.988$). Without the $5\text{k}$ point it is $-0.065$, so the first step does not drive the trend. The slopes of Hit@1 and MRR are both $-0.082$. For Titan the slopes are $-0.087$ (Hit@1), $-0.064$ ($[-0.084,-0.044]$, Hit@10), and $-0.074$ (MRR); for the $400$-question bank they are $-0.069$, $-0.067$, and $-0.073$. All $R^2$ values are at least $0.955$. Extrapolation beyond $100\text{k}$ is not supported: the full-pool ladders of Sec.~\ref{sec:robust} lose $0.050$ to $0.080$ between $100\text{k}$ and $184{,}963$ documents ($0.070$ for round-robin), more than the fit implies ($0.042$).
+
+\subsection{Metadata Lift Against an Exact Baseline}
+\label{sec:lift}
+\emph{An oracle source-type filter raises labeled Hit@10 by about $0.08$ at every size up to $100\text{k}$, but it does not slow the decline.} For OpenAI the lift $\Delta_{\mathrm{meta}}$ is $+0.080$ at $5\text{k}$ and at $100\text{k}$ and lies between $+0.075$ and $+0.100$ at every size. Every paired $95\%$ interval excludes zero (Table~\ref{tab:lift} and Fig.~\ref{fig:lift}). Titan gives the same picture ($+0.070$ to $+0.115$).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig2_exact_lift.pdf}
+\caption{Exact-search oracle lift in Hit@10 (\texttt{meta\_in} minus raw) with paired bootstrap $95\%$ intervals at each corpus size, for OpenAI ($n{=}200$ and $n{=}400$) and Titan V2 ($n{=}200$). The horizontal axis is logarithmic with the points at the nine ladder sizes, and the markers of the three series are offset horizontally for legibility.}
+\label{fig:lift}
+\end{figure}
+
+\paragraph{The lift shows no detected trend up to $100\text{k}$.}
+Between $5\text{k}$ and $100\text{k}$ the lift changes by $0.000$ for OpenAI ($90\%$ interval $[-0.040,+0.040]$) and by $-0.0175$ ($[-0.045,+0.010]$) on the $400$-question bank. Both intervals lie inside the margin $\pm0.05$ (Appendix~\ref{app:equiv}). On the larger bank the slope against $\log_{10}N$ is $-0.017$ ($90\%$ interval $[-0.041,+0.006]$). For Titan the change is $-0.010$ ($[-0.055,+0.035]$), equivalent within $\pm0.10$ but not within $\pm0.05$. A change of up to $0.045$ ($0.055$ for Titan) therefore cannot be excluded. The statement holds for the round-robin schedule up to $100\text{k}$ only; the lift is larger at the full pool (Sec.~\ref{sec:robust}).
+
+\paragraph{The gain is not concentrated in the supplemental questions.}
+For OpenAI, the $39$ supplemental metadata questions gain less than the $161$ core questions: $+0.026$ at $5\text{k}$ and $+0.051$ at $100\text{k}$ ($95\%$ intervals $[0.000,0.077]$ and $[0.000,0.128]$), against $+0.093$ and $+0.087$ ($[0.050,0.143]$ and $[0.043,0.130]$). For Titan the supplemental questions gain somewhat more ($+0.128$ and $+0.103$ against $+0.075$ and $+0.068$), with wide intervals (artifact \texttt{lift\_by\_question\_source\_primary200}).
+
+\paragraph{Which filter is best depends on the metric.}
+The legacy filter, which keeps only the first listed type, gives lifts within $0.005$ of the all-types filter at every size of the round-robin ladders up to $100\text{k}$, and within $0.015$ on every other ladder (Appendix~\ref{app:legacy}). At $100\text{k}$ its aggregate lift is slightly higher ($+0.085$ against $+0.080$). The all-types filter is therefore not an upper bound on Hit@10. A more selective filter can discard one gold source, remove competing documents, and still retrieve a gold document from another source. On the $21$ multi-source questions the first-type filter reaches $0.905$ Hit@10 at $100\text{k}$, against $0.857$ for the all-types filter and $0.857$ raw (descriptive, $n{=}21$). It is worse on the measures that count every gold document: document recall@10 is $0.450$ against $0.891$ at $5\text{k}$ and $0.405$ against $0.601$ at $100\text{k}$, and MRR is $0.617$ against $0.716$ at $100\text{k}$. For multi-source questions, routing quality should therefore be judged by document recall as well as by Hit@10.
+
+\paragraph{Filtered quality still falls.}
+Oracle-filtered Hit@10 declines from $0.875$ to $0.665$, the same $0.210$ as without the filter (Table~\ref{tab:drift}). The filter shifts the curve upward but does not slow the decline, consistent with crowding inside each source-type partition. A dashboard that tracks only the lift would miss this decline.
+
+\input{generated/tab_lift}
+
+
+\subsection{Stratified Drift by Question Type}
+\label{sec:bytype}
+Point estimates differ across \texttt{question\_type}: among strata with $n{\ge}20$, \texttt{semantic} questions start weaker and fall hardest (Hit@10 $0.622{\to}0.311$), \texttt{metadata} questions fall from $0.718$ to $0.436$, and \texttt{basic} remains comparatively robust ($0.825{\to}0.619$). Smaller strata are reported only in the artifacts. With $45$ and $39$ questions in the semantic and metadata strata the differences in drop from the basic stratum ($0.105$ and $0.076$) are not significant (their $95\%$ intervals include zero), so this is a descriptive observation that motivates stratified monitoring, not evidence of a type effect.
+
+\subsection{Which Search Ran? The Query Planner}
+\label{sec:planner}
+\emph{A pgvector \texttt{ef\_search} setting does not determine whether an approximate or an exact search runs.} For each statement, the PostgreSQL planner chooses between an HNSW index scan and an exact scan by estimated cost. The estimate depends on $N$, on $\mathrm{ef\_search}$, and on table statistics and database state. We recorded the execution plans for every embedder, condition, size, and $\mathrm{ef\_search}\in\{200,400,800\}$ on two databases: a frozen copy of the original database and a fresh restore of the same dumps (Appendix~\ref{app:exec}).
+
+The same setting ran different searches on the two databases. On the original copy, OpenAI raw queries at $\mathrm{ef\_search}{=}200$ used the index from $10\text{k}$ up but not at $5\text{k}$, and used no index at all at $400$ or $800$. On the fresh restore, the same queries at $\mathrm{ef\_search}{=}200$ used exact scans up to $50\text{k}$ and the index only at $75\text{k}$ and $100\text{k}$.
+
+This explains an apparent tuning effect. On the original copy at $100\text{k}$, raising $\mathrm{ef\_search}$ from $200$ to $400$ seemed to recover $0.075$ Hit@10 ($0.510{\to}0.585$). In fact the planner switched to an exact scan, whose lists equal the exact reference: the estimated cost of the index plan rises with $\mathrm{ef\_search}$ and at $400$ exceeds that of the exact plan. On a dedicated $100\text{k}$ index, raising $\mathrm{ef\_search}$ from $200$ to $800$ recovers only $0.025$ (Sec.~\ref{sec:perN}). A reported ``HNSW'' number therefore needs plan evidence. The plan audit, the cost analysis, and further sources of approximate-search variation are in Appendix~\ref{app:exec}; their consequences for the earlier release are in Appendix~\ref{app:corrections}.
+
+\subsection{Deployed Index of Size $N$}
+\label{sec:perN}
+\emph{On an index that holds exactly $N$ documents, approximate search adds a loss that grows with $N$.} For each embedder and ladder size we built a separate table with the first $N$ documents and its own HNSW index ($m{=}16$, $\mathrm{ef\_construction}{=}64$). We queried it without a size predicate and compared every list with the exact list of the same question (Table~\ref{tab:perNrecall}). The table separates two measures: overlap with the exact list (recall@10) and loss of labeled Hit@10. Cells marked $\dagger$ show a forced index plan where the planner chose an exact scan.
+
+For OpenAI at $\mathrm{ef\_search}{=}200$, recall@10 falls from $0.996$ at $5\text{k}$ to $0.958$ at $100\text{k}$, and the Hit@10 loss rises from $0.005$ to $0.050$. With $\mathrm{ef\_search}{=}800$ the loss at $100\text{k}$ is $0.025$; with $\mathrm{ef\_search}{=}40$ it is $0.140$ ($0.065$ to $0.140$ across sizes). At $\mathrm{ef\_search}{=}200$ the decline from $5\text{k}$ to $100\text{k}$ is therefore about $0.255$ instead of $0.210$. Four further builds per size reproduce these values: the mean loss rises from $0.008$ to $0.046$, though not strictly monotonically, and reaches up to $0.060$ in single builds. Titan's index is more accurate at the same settings (Hit@10 loss at most $0.015$), so the loss depends on the embedding model as well as on the index parameters.
+
+\paragraph{Memory and latency in the measured workload.}
+After a database restart we ran the $200$ questions twice at $\mathrm{ef\_search}{=}200$ and counted the index pages in PostgreSQL's shared buffers. In this workload the queries brought $85\%$ ($100\text{k}$) to $100\%$ ($5\text{k}$) of the index into memory: $695$~MB of the $819$~MB OpenAI index at $100\text{k}$. For this workload the working set was close to the whole index. Two passes over $200$ questions do not establish a general memory requirement. Median latency rose from $3.2$~ms to $4.3$~ms between $5\text{k}$ and $100\text{k}$ with a single client on a shared host; these timings do not measure production throughput. Appendix~\ref{app:exec} gives index sizes, build times, and the filtered per-size results.
+
+\input{generated/tab_perN_recall}
+
+\subsection{Sparse Control: BM25 on the Text the Dense Model Saw}
+\label{sec:bm25}
+\emph{BM25 also declines, but less than OpenAI's dense retrieval.} Table~\ref{tab:bm25} reports Okapi BM25~\cite{robertson2009bm25} (\texttt{rank\_bm25.BM25Okapi}, $k_1{=}1.5$, $b{=}0.75$, tokenizer \texttt{[a-z0-9]+}, index rebuilt at every size) on the primary bank and the same ladder. A fair comparison requires that BM25 index the same text as the dense model. The main variant, \texttt{dense\_text}, is exactly the string that the OpenAI model embedded; Titan saw the same text except for its $24{,}000$-character cap. The table also lists other text variants, including the $4$k-character cut of the earlier release (Appendix~\ref{app:corrections}).
+
+On \texttt{dense\_text}, BM25 loses $0.125$ Hit@10 between $5\text{k}$ and $100\text{k}$, against $0.210$ for OpenAI and $0.175$ for Titan. Relative to OpenAI the difference in decline is $0.085$ (paired $95\%$ interval $[0.015,0.155]$). Relative to Titan it is $0.050$ ($[-0.020,0.120]$), an interval that includes zero. BM25's point estimate is above both dense models at every size, by $0.015$ to $0.105$ for OpenAI and $0.025$ to $0.085$ for Titan; the paired intervals include zero up to $15\text{k}$ (OpenAI) and $25\text{k}$ (Titan). The comparison depends on the text: with $8{,}191$-token text the OpenAI difference is $0.095$ ($[0.030,0.160]$), and with the $4{,}000$-character text it is $0.055$ ($[-0.015,0.120]$). The evidence on slopes is weaker. The dense-minus-BM25 slope of Hit@10 against $\ln N$ is $-0.026$ ($[-0.049,-0.002]$) for OpenAI on all nine points, $-0.019$ ($[-0.047,+0.009]$) without the $5\text{k}$ point, and $-0.021$ ($[-0.046,+0.005]$) for Titan. BM25 on the text Titan embedded gives nearly the same curve ($0.810{\to}0.685$; identical except $0.695$ against $0.700$ at $75\text{k}$). Growth pressure is therefore not unique to dense retrieval.
+
+\input{generated/tab_bm25}
+
+
+\subsection{Secondary Embedder (Amazon Titan V2)}
+\label{sec:titan}
+Both embedders use exact search on the same primary bank and gold pins. Intervals are paired percentile bootstraps over the $200$ questions ($B{=}10{,}000$, seed $42$), which agree closely with randomization and paired $t$ tests in IR evaluation~\cite{smucker2007significance}. Titan was not run on the $400$-question bank, because that would require new Titan query embeddings.
+
+\paragraph{The decline replicates.}
+Titan raw Hit@10 falls from $0.785$ to $0.610$ (drop $0.175$, $95\%$ interval $[0.125,0.230]$), Hit@1 from $0.620$ to $0.385$, and MRR from $0.671$ to $0.465$ (Table~\ref{tab:drift} and Appendix~\ref{app:titan}). The relative losses ($38\%$, $22\%$, and $31\%$ for Hit@1, Hit@10, and MRR) are somewhat smaller than for OpenAI ($43\%$, $26\%$, $38\%$). With the oracle filter the Titan drop is $0.185$ ($[0.135,0.240]$).
+
+\paragraph{Are the two declines equivalent?}
+An interval that contains zero is not evidence of equality. We therefore fix a margin $\delta$ and call two quantities equivalent when the $90\%$ paired interval of their difference lies strictly inside $(-\delta,+\delta)$, following the two one-sided tests (TOST) logic. The primary margin is $\delta{=}0.05$ and the sensitivity margin $\delta{=}0.10$. Both are the author's operational choices, not externally registered. The OpenAI-minus-Titan difference in the raw drop is $+0.035$ ($90\%$ interval $[-0.020,+0.090]$). This supports equivalence at $\delta{=}0.10$ but leaves open differences of up to about $0.09$, which would matter under the primary margin. The filtered condition ($+0.025$, $[-0.025,+0.075]$) and the raw level at $100\text{k}$ ($-0.025$, $[-0.075,+0.020]$) give the same verdicts (Appendix~\ref{app:equiv}). With $200$ questions the $90\%$ interval of a paired difference has a half-width of about $0.05$, so equivalence within $\pm0.05$ can be shown only when the point estimate is near zero. We claim neither that Titan drifts less nor that the two drift identically.
+
+\paragraph{Where the curves differ.}
+OpenAI's first step ($5\text{k}{\to}10\text{k}$, Hit@10 $-0.060$, $[-0.095,-0.030]$) is larger than Titan's ($-0.030$, $[-0.055,-0.010]$). Failures largely overlap: at $100\text{k}$, $64$ questions miss under both embedders, $103$ hit under both, $19$ hit only under Titan, and $14$ only under OpenAI.
+
+\paragraph{Metadata lift is similar across embedders.}
+Titan's oracle lift lies between $+0.070$ and $+0.115$ at every size (Table~\ref{tab:lift}); the OpenAI-minus-Titan difference in lift is equivalent within $\pm0.10$ at all nine sizes and within $\pm0.05$ at four.
+
+\paragraph{Input truncation does not change the comparison.}
+Titan truncated $90$ documents at its $24{,}000$-character cap and OpenAI $11$ documents at $8{,}191$ tokens. When the OpenAI model embeds byte-identical text for these $90$ documents, its drop is $0.215$ instead of $0.210$, and the equivalence verdicts do not change (Appendix~\ref{app:titan}).
+
+\subsection{Robustness: Larger Eval Bank and Distractor Schedule}
+\label{sec:robust}
+\paragraph{Larger stratified bank ($n{=}400$).}
+\emph{The decline has a similar size across question banks, distractor orders, and chunked documents.} The $400$-question bank adds $200$ stratified questions to the primary $200$. Its raw Hit@10 falls $0.7725{\to}0.5675$ between $5\text{k}$ and $100\text{k}$ (drop $0.205$, $[0.1675,0.2450]$), and its oracle-filtered Hit@10 falls $0.8500{\to}0.6275$ (Table~\ref{tab:drift}). The primary $200$ questions return identical top-ten lists in both banks, so the lower level reflects harder additional questions. The additional $200$ questions alone show a smaller lift ($+0.075$ at $5\text{k}$, $+0.040$ at $100\text{k}$), which is why the pooled lift moves from $0.0775$ to $0.0600$ (Table~\ref{tab:lift}). Because this bank contains the primary bank, it tests sensitivity to adding questions; it is not an independent replication.
+
+\paragraph{Alternate distractor schedules.}
+\label{sec:uniform}
+The round-robin schedule changes the source mix along the ladder (Sec.~\ref{sec:pool}). We re-ran the exact ladder on the same $99{,}998$ documents under three further orderings: uniform-random permutations of the distractors (seeds $42$ and $0$) and round-robin with seed $0$. All reach the same $100\text{k}$ corpus (raw $0.585$, first-type-filtered $0.670$), so they vary the path, not the documents. Raw Hit@10 falls $0.790{\to}0.585$, $0.795{\to}0.585$, and $0.785{\to}0.585$ (drops $0.205$, $0.210$, and $0.200$, against $0.210$ for the original schedule), and the lift stays between $0.07$ and $0.10$. The paired intervals of the drop differences lie within $[-0.030,+0.025]$. Titan shows the same pattern (drops $0.195$, $0.185$, and $0.185$ against $0.175$; lifts $0.05$ to $0.115$). Only the uniform ordering with seed $42$ increases Titan's raw drop, by $0.020$ ($95\%$ interval $[0.005,0.040]$). The order matters mainly where a filter's source is exhausted early; Appendix~\ref{app:exec} gives the Confluence example.
+
+\paragraph{Full pool and composition-proportional schedules.}
+The orderings above reorder the same $99{,}998$ documents. We therefore embedded the remaining $84{,}965$ extracted documents (none exceeds the model's input limit) and re-ran the exact ladder on the full pool of $184{,}963$ documents (Table~\ref{tab:poolladders}). The schedules are round-robin extended to the full pool, ten composition-proportional schedules (uniformly random distractor orders over the whole pool), and one schedule that pins only the $272$ gold documents of the primary bank. All schedules give $0$ list-invariant violations, and round-robin reproduces the original ladder through $100\text{k}$.
+
+Between $5\text{k}$ and $100\text{k}$, raw Hit@10 falls by $0.210$ under round-robin, by $0.232$ on average over the ten proportional seeds (standard deviation $0.008$, range $0.225$ to $0.250$), and by $0.240$ when only the evaluated gold is pinned. Pinning all $627$ anchors therefore makes the headline drop smaller, not larger. Every schedule reaches $0.515$ at the full pool, where all corpora coincide. All schedules draw from one downloaded pool and converge on the same documents. They test sensitivity to the composition along the path, not variation across enterprises.
+
+\paragraph{The lift grows beyond $100\text{k}$.}
+Under round-robin the lift is $0.080$ at $5\text{k}$ and $100\text{k}$ and $0.130$ at the full pool. Under the proportional schedules it ranges from $0.060$ to $0.095$ at $5\text{k}$ and from $0.085$ to $0.115$ at $100\text{k}$. The full-pool value is one measurement on one shared corpus. The rise from $100\text{k}$ to the full pool is $+0.050$ ($[0.015,0.085]$) under round-robin and $+0.015$ to $+0.045$ under the proportional seeds, where only one of ten intervals excludes zero and two more reach it (artifact \texttt{lift\_beyond\_100k\_openai\_primary200}). The rise from $5\text{k}$ is $+0.035$ to $+0.070$ (one interval excludes zero and two more reach it). The direction is consistent, but the size is uncertain. Under round-robin, only the five large sources still grow beyond $100\text{k}$. For the $100$ questions on small sources, filtered Hit@10 stays at $0.770$ while unfiltered Hit@10 falls from $0.680$ to $0.630$. For the $86$ questions on large sources, filtered Hit@10 falls less ($0.523{\to}0.488$) than unfiltered ($0.442{\to}0.349$). The filter gains most when new documents arrive outside the question's partition. Titan was not run on the full pool.
+
+\paragraph{Drift by source group.}
+In an exploratory, post-hoc split, the $100$ questions about only the four smallest sources lose $0.160$ raw Hit@10, and the $86$ questions about only large sources lose $0.279$. The difference ($0.119$, $[0.001,0.240]$ under round-robin) ranges from $0.054$ to $0.144$ under the other OpenAI schedules, most intervals include zero, and it reverses for Titan. The decline is present in both groups, but a dependence on the source group is not established (Appendix~\ref{app:exec}).
+
+\input{generated/tab_pool_ladders}
+
+\paragraph{Chunked-document control.}
+\label{sec:chunk}
+Everything above embeds whole documents. We re-embedded the $99{,}998$ ladder documents as overlapping chunks with the same model: a recursive splitter, $512$-token chunks with the title inside each chunk, and $64$-token overlap ($381{,}847$ chunks, of which $2.1\%$ exceed $512$ tokens, by at most $62$). A document scores its best chunk, and its chunks enter at its ladder position. Raw Hit@10 falls $0.830{\to}0.625$ (drop $0.205$, $[0.150,0.260]$) against $0.210$ for whole documents. The difference is $-0.005$, with a $95\%$ interval of $[-0.070,+0.060]$. The decline therefore persists under this splitter, but the data remain compatible with a change in its size of $-7$ to $+6$ points. With the oracle filter Hit@10 falls $0.895{\to}0.700$, a lift of $+0.075$ at $100\text{k}$. Two smaller settings agree ($256$-token chunks to $25\text{k}$: drop $0.100$ against $0.125$, difference $-0.025$, $[-0.080,+0.030]$; chunks without overlap to $10\text{k}$: $0.045$ against $0.060$).
+
+Chunked pipelines often pass the top ten \emph{chunks} instead of documents, and long documents can then fill several slots. Counting a hit when any of the top ten chunks belongs to a gold document, Hit@10 falls $0.805{\to}0.615$ (drop $0.190$, $[0.140,0.245]$; difference from whole documents $-0.020$, $[-0.085,+0.045]$). The ten chunks cover on average $6.8$ distinct documents at $5\text{k}$ and $8.0$ at $100\text{k}$, and with the oracle filter Hit@10 falls $0.885{\to}0.690$. The same code reproduces every published whole-document top-ten rank, and the chunk embeddings passed alignment, duplicate, and norm checks.
+
+\subsection{Hybrid Fusion of Dense and Sparse Retrieval}
+\label{sec:rrf}
+\emph{Fusing dense and BM25 rankings raises the curve but does not remove the decline.} We use reciprocal rank fusion (RRF)~\cite{cormack2009rrf}, $\mathrm{RRF}(d)=\sum\nolimits_{s}1/(k+\mathrm{rank}_s(d))$ with $k{=}60$, over the exact dense top $100$ and the BM25 top $100$ on the text the dense model saw (Table~\ref{tab:rrf}). Two comparisons matter. Against dense retrieval alone, fusion raises Hit@10 by $0.11$ to $0.15$ at every size ($0.905$ against $0.795$ at $5\text{k}$, $0.720$ against $0.585$ at $100\text{k}$); all paired $95\%$ intervals exclude zero. Against BM25 alone, the gain is smaller. Fusion is above BM25 with an interval excluding zero at eight sizes, but at $100\text{k}$ the gain is $+0.035$ ($[-0.005,+0.075]$). For a team that already runs BM25, adding dense retrieval therefore gains little at the largest size.
+
+The decline remains. Between $5\text{k}$ and $100\text{k}$ fusion loses $0.185$, against $0.210$ for dense retrieval and $0.125$ for BM25. The difference between the fusion and dense drops is $-0.025$ ($[-0.095,+0.045]$) for Hit@10. For MRR, fusion's drop is smaller than dense retrieval's by $0.064$ ($[0.009,0.119]$). Fusion with the oracle filter was not evaluated, because the BM25 runs do not store filtered rankings.
+
+\paragraph{How sensitive is fusion to its settings?}
+We repeated the fusion offline from the stored top-$100$ lists with $k\in\{1,10,30,60,100,200\}$ and a dense weight $w\in\{0.25,0.4,0.5,0.6,0.75\}$, scoring $2[w/(k+r_{\mathrm{dense}})+(1-w)/(k+r_{\mathrm{BM25}})]$; $w{=}0.5$ is standard RRF (Table~\ref{tab:rrfsens}). The constant $k$ matters little: with equal weights fusion adds $0.08$ to $0.155$ over dense retrieval at every size, and its drop stays between $0.175$ and $0.185$. The weight matters more. Weighting toward the dense ranking ($w{=}0.75$) gives up most of the gain at $100\text{k}$ ($0.610$ to $0.660$ against $0.710$ to $0.720$ at $k{\ge}10$), while weighting toward BM25 costs less. No setting removes the decline: every fused drop lies between $0.165$ and $0.230$, and none differs from the dense drop with a paired interval excluding zero. All settings were examined on the evaluation questions themselves, so no setting is tuned. Equal-weight fusion is a reasonable setting on this bank, not an optimized one.
+
+\input{generated/tab_rrf}
+
+\input{generated/tab_rrf_sens}
+
+\subsection{When the Filter Is Wrong: Routing Errors}
+\label{sec:routing}
+\emph{The filter's gain is fragile when the router names a wrong source.} The oracle filter assumes a router that always knows the right source types. We simulate four failure modes with exact search, each occurring with probability $p$ per query. In \emph{wrong type}, the router returns one source type that holds no gold document. In \emph{drop gold}, it drops one of the true types, or abstains when only one exists. In \emph{superset}, it adds one extra type. In \emph{abstain}, it searches the unfiltered corpus. Wrong and extra types are drawn uniformly from the other types; only $21$ of the $200$ questions have more than one true type. The top ten of any filter set is the top ten of the union of the per-type top-ten lists, which we verified against direct filtered queries on $50$ random cases. Each setting uses $200$ Monte Carlo repetitions per question, and $p{=}0$ reproduces the oracle exactly.
+
+Table~\ref{tab:routing} shows that the modes differ sharply. In the wrong-type mode, Hit@10 equals $(1-p)$ times the oracle value. The break-even error rate is therefore $p^\ast=\Delta_{\mathrm{meta}}/\mathrm{Hit@10}_{\mathrm{oracle}}$: $0.091$ at $5\text{k}$, $0.105$ at $50\text{k}$, and $0.120$ at $100\text{k}$ ($0.091$ to $0.131$ over all nine sizes). At $100\text{k}$ this is $1-0.585/0.665$. The Monte Carlo estimates ($0.091$, $0.103$, $0.118$) agree with this formula. At $p{=}0.2$ and $100\text{k}$, Hit@10 is $0.531$ (closed form $0.532$), below the unfiltered $0.585$. These values are break-even rates under \emph{uniform, wholly wrong routing}, in which every error excludes all gold documents and errors are independent of the question. If errors concentrate on hard questions, or on questions the oracle would answer, the same overall error rate gives a different result. Errors that keep a gold type in the filter are benign. Adding one extra type costs at most $0.029$ Hit@10 even at $p{=}1$ ($0.644$ at $100\text{k}$, still above unfiltered), and abstaining degrades linearly to the unfiltered level. On the $21$ multi-source questions, dropping one true type changes Hit@10 by only $0.003$ at $100\text{k}$, because a remaining type usually still holds a gold document; document recall, however, falls (Sec.~\ref{sec:lift}). A deployed router should therefore prefer to widen the filter or abstain rather than commit to a single type.
+
+\input{generated/tab_routing}
+
+
+\subsection{Answers to Research Questions}
+\paragraph{RQ1.} Labeled Hit@1, Hit@10, and MRR all decline with $\log N$. For OpenAI, Hit@10 falls by $0.210$ ($[0.155,0.270]$) through $100\text{k}$ and reaches $0.515$ at the full pool; DocRecall@10 falls from $0.765$ to $0.540$. Drops under the other banks and schedules range from $0.200$ to $0.250$.
+
+\paragraph{RQ2.} BM25 on the same text has higher Hit@10 than both dense models at every size and declines less: $0.125$ against $0.210$ (OpenAI) and $0.175$ (Titan). The difference in decline has an interval excluding zero for OpenAI ($0.085$, $[0.015,0.155]$) but not for Titan.
+
+\paragraph{RQ3.} The oracle filter adds about $0.08$ at every size up to $100\text{k}$ under round-robin, with no detected trend, and $0.13$ at the full pool. It mitigates the decline but does not slow it. Its gain is lost at about $9$ to $13\%$ uniform, wholly wrong routing.
+
+\paragraph{RQ4.} Titan declines by $0.175$ ($[0.125,0.230]$). The two declines are equivalent within $\pm0.10$ but not shown equivalent within $\pm0.05$. Two embedders do not establish generality.
+
+\paragraph{RQ5.} A dedicated HNSW index adds a loss that grows with $N$: $0.005$ to $0.050$ for OpenAI at $\mathrm{ef\_search}{=}200$ in the primary build (up to $0.060$ across five builds) and at most $0.015$ for Titan. Which search runs is decided by the planner, not by $\mathrm{ef\_search}$, so the search mode behind a reported number must be verified.
+
+\section{Discussion}
+\label{sec:discussion}
+The decline is consistent with growing competition among near neighbors: distractors enter the top ten although the gold embeddings do not change. Two mechanisms could contribute. (i)~Semantically similar documents accumulate in the same region of the embedding space, and a fixed-dimension embedding can represent only a limited set of top-$k$ subsets~\cite{weller2025limits}. (ii)~Approximate search can lose recall as $N$ grows. The whole decline survives exact search, so approximate search does not cause it; a dedicated HNSW index adds about $0.05$ at $100\text{k}$ for OpenAI and little for Titan. We did not isolate mechanism~(i) by analyzing near-duplicates. All results concern labeled Hit@$k$; Sec.~\ref{sec:threats} discusses how far a labeled decline means lost answers.
+
+\paragraph{What mitigates the decline.}
+Both remedies raise the level of labeled Hit@10, and neither removes the decline. The filter does not slow it; fusion slows it only in MRR. The oracle filter adds about $0.08$ up to $100\text{k}$, but its gain is lost at about $12\%$ uniform, wholly wrong routing at $100\text{k}$. Equal-weight fusion adds $0.135$ over dense retrieval at $100\text{k}$ and needs no labels, but it adds only $0.035$ over BM25 there. Monitoring on a frozen gold set therefore remains necessary, and Hit@1 and MRR are the most sensitive monitors.
+
+\paragraph{Measuring through a vector index.}
+A quality-versus-size curve read from one index can mix search modes. Each number should state whether an exact scan or an index scan produced it, with plan evidence. Approximation loss should be measured on a per-size index or against an exact reference.
+
+\paragraph{Coverage versus drift.}
+Corpus growth for coverage~\cite{lessllm2025docs} and pinned-gold drift answer different questions. More documents can improve end-to-end question answering when answers were missing, and still lower labeled first-stage Hit@$k$ when the answers were already indexed. Dashboards should track both.
+
+\paragraph{Chunking.}
+Chunking multiplies the vectors that compete for each query ($3.8\times$ here), and long documents contribute more of them~\cite{chen2024densex}. The chunked control shows that the decline persists for one embedder and one splitter, with max-chunk scoring and with top-ten chunk retrieval. Other splitters, summaries, and late interaction are untested.
+
+\paragraph{Guidance for practitioners.}
+The following points are guidance drawn from this benchmark extract and these measurements, not general requirements. (1)~Track Hit@1 and MRR on a frozen gold set, stratified by question type, as the corpus grows. (2)~Treat metadata as a retrieval feature, but measure the router's error rate, and prefer widening the filter to naming a single type. (3)~Consider equal-weight hybrid fusion; on this synthetic benchmark, whose questions may favor lexical overlap, its benefit over an existing BM25 system was small at $100\text{k}$. (4)~Keep gold-anchor pinning in offline evaluations. (5)~Report the execution plan behind approximate-search numbers. (6)~In our measured workload the HNSW working set was close to the whole index; plan memory from measurements of the target workload.
+
+\section{Threats to Validity}
+\label{sec:threats}
+\paragraph{Internal validity.}
+All headline numbers come from exact search, so index construction and planner behavior cannot affect them. The oracle filter idealizes routing; it is not an upper bound on Hit@10 for every filter (Sec.~\ref{sec:lift}), and the routing simulation uses four simplified error models, not a learned router. Query vectors are cached and fingerprinted (Appendix~\ref{app:corrections}). Latencies come from a shared host and a single client.
+
+\paragraph{External validity.}
+EnterpriseRAG-Bench is a synthetic English benchmark. The results describe growth within a convenience pool of $184{,}963$ distinct documents, with Gmail and Slack capped at $40{,}000$ each. Proprietary corpora may differ in near-duplicate rates, language, modality, question mix, and vector database. We test one HNSW configuration in pgvector~0.8.6, two commercial single-vector embedders, no reranker, whole-document vectors (plus one chunked control), and an oracle router. Gold documents are never removed or changed, whereas real corpora also delete, update, and re-embed documents, and growth is simulated rather than replayed from an ingestion history. The primary bank is skewed toward small sources (by first listed type: $41$ Confluence, $39$ Jira, $26$ Linear, $25$ HubSpot, $25$ Google Drive, $19$ GitHub, $14$ Fireflies, $7$ Gmail, $4$ Slack questions) and includes $39$ supplemental metadata questions. Pinning all $627$ anchors makes gold documents $12.5\%$ of the $5\text{k}$ corpus and $0.6\%$ of the $100\text{k}$ corpus; the schedule that pins only the evaluated gold addresses this dilution only in part. Filtered approximate search was not measured.
+
+\paragraph{Construct validity.}
+Hit@$k$ and DocRecall measure labeled document retrieval, not answer faithfulness, citation correctness, or multi-hop reasoning. The secondary model-judged audits of the earlier release (L3, L4) carry no weight in any result. BM25 uses default parameters, and the fusion grid is evaluated in-sample.
+
+\paragraph{Label completeness.}
+Hit@$k$ counts only labeled gold documents. A displacing document that also answers the question lowers Hit@$k$ without a retrieval failure. We audited the $42$ primary questions that lose their top-ten hit between $5\text{k}$ and $100\text{k}$, that is, the $420$ non-gold documents in their top ten at $100\text{k}$. A first audit with one judge (OpenAI GPT-5.6 Terra, quote-required rubric, no reference document) marked $38$ of the $420$ as fully answering, covering $13$ of the $42$ questions. Taken at face value, this would shrink the drop from $0.210$ to $0.145$. We then re-audited all $420$ documents with a stricter design fixed in advance (artifact \texttt{audit\_v3}; its protocol hash is stored in every output, but it was not registered externally). Two judges from other vendors (Google Gemini~4 and xAI Grok~4.7) received the question's gold document as a reference, had to match the question's subject (entity, record, date), and had to give a quote that code verified. Every call also contained a random and a near-miss control.
+
+\emph{The stricter judges found no fully answering substitute among the $420$ candidates examined.} Gemini rated $3$ and Grok $1$ as partial (none shared), and both rated $417$ to $419$ as off-subject. None of the $13$ earlier questions was confirmed: for $36$ of the $38$ documents that the first audit had marked as full, both judges recorded a different subject ($37$ for each judge alone). Both judges rejected all $140$ random and near-miss controls (false-positive rate $0$, $95\%$ interval up to $0.03$). Even if every replacement judged to be on the same subject were credited, $2$ (Gemini) or $1$ (Grok) of the $42$ questions would become hits, $0.010$ or $0.005$ of the drop.
+
+The audit has two limits. First, the positive controls had to be second gold documents of questions with several gold documents: $39$ of the $44$ come from types whose answer by design spans several documents or sets documents against each other, whereas $40$ of the $42$ audited questions have a single gold document. The judges recognized the subject of the controls in $43$ and $35$ of $44$ cases ($98\%$ and $80\%$) but rated only $5$ and $4$ of $44$ as fully answering ($34$ and $22$ as full or partial; $9$ and $13$ as conflict). The controls therefore cannot show how reliably the judges recognize a sufficient substitute for a single-document answer. Second, auditing the $42$ lost-hit questions does not measure changes in answerability among questions that missed their gold documents at both sizes. The fraction of the labeled decline that translates into lost answerability therefore remains uncertain. The measured decline of $0.210$ in labeled Hit@10 stands independently of this audit. An earlier exploratory \texttt{gpt-4o} judge without a reference document (artifact \texttt{llm\_displacement\_audit\_gpt4o}) rated $10$ of the $42$ top displacing documents as answering and $10$ as partial, but rated documents already in the top ten at $5\text{k}$ the same way ($12$ and $7$), so it did not single out the displacers. All audits are model-judged, not human relabeling.
+
+\paragraph{Statistical conclusion validity.}
+The primary bank has $200$ questions. The intervals are paired percentile bootstraps over questions with the corpus held fixed. They describe variation across questions on this corpus, not variation across enterprises, and no correction for multiple comparisons is applied. The $200$ questions have $188$ distinct benchmark identifiers; a bootstrap over these identifiers gives $[0.154,0.266]$ for the primary drop, against $[0.155,0.270]$. The $400$-question bank contains the primary bank, and all full-pool schedules converge on the same $184{,}963$ documents. The bank expansion tests sensitivity to adding questions and the schedules test sensitivity to corpus composition; neither is an independent replication. The log-linear fits are descriptive. The equivalence margins are the author's choices. The $90\%$ interval for the difference in embedder declines, $[-0.020,+0.090]$, supports equivalence at the $0.10$ margin but leaves open differences that would matter under the primary $0.05$ margin. A margin of $0.05$ is also large relative to a lift of about $0.08$, so a decrease of the lift by up to about half is not excluded. Small question-type strata have high variance.
+
+\section{Reproducibility Notes}
+\label{sec:repro}
+Code, results, and database dumps are public: repository \url{https://github.com/pedapudibhargav/vector-drift-study}, project site \url{https://pedapudibhargav.github.io/vector-drift-study/}, scripts and artifacts of this paper in release v2.1.0, and database dumps in release v1.0.0-artifacts. The replay guide (\texttt{docs/REPRODUCE\_REVISION1.md}) lists the commands in order. Reproducing a number requires one of three levels of effort.
+\begin{enumerate}
+\item \emph{Recompute from stored rankings} (no database, no API): all metrics, intervals, lifts, equivalence tests, routing simulations, fusion and its sensitivity grid, the label-audit tables, and every table of this paper. The stored per-question lists suffice, and a validation harness with a claim registry checks them in continuous integration.
+\item \emph{Replay from the database dumps} (PostgreSQL with pgvector, no API): the exact ladders up to $100\text{k}$ documents for both embedders, the plan audits, and the per-size HNSW indexes. HNSW results vary slightly between builds; exact results do not.
+\item \emph{Re-embed with commercial models} (paid API access): the full-pool ladders, which need the $84{,}965$ further documents, and the chunked control. These embeddings are not released as dumps; the scripts that produced them are.
+\end{enumerate}
+
+\section{Conclusion}
+\label{sec:conclusion}
+Measured with exact search on EnterpriseRAG-Bench, labeled dense retrieval declines as the corpus grows around pinned gold documents. Between $5\text{k}$ and $100\text{k}$ documents, labeled Hit@10 falls by $0.210$ for OpenAI \texttt{text-embedding-3-small} and by $0.175$ for Amazon Titan V2, and rank-sensitive metrics lose more. The decline persists across question banks, distractor schedules, chunked documents, and identical input text. BM25 on the same text declines less. An oracle source-type filter and dense--BM25 fusion both raise labeled Hit@10, by about $0.08$ and by $0.11$ to $0.15$, but neither removes the decline: they mitigate it. The filter does not slow the decline, and fusion slows it only in MRR. The filter's gain is lost at about $12\%$ uniform, wholly wrong routing at $100\text{k}$, and fusion adds little over BM25 alone at that size. For measurement, the PostgreSQL planner, not the \texttt{ef\_search} setting, decides whether an exact or an approximate search runs, so approximate-search numbers need plan evidence. These conclusions concern labeled Hit@$k$ on one synthetic benchmark with two commercial embedders. Teams that grow a retrieval corpus should monitor labeled retrieval on a frozen question set. Future work includes other chunking strategies, multi-vector late-interaction retrievers~\cite{khattab2020colbert}, open-weight embedders, real ingestion histories, and learned routers.
+
+\appendices
+\section{Legacy Filter and $N^\star$ Sensitivity}
+\label{app:legacy}
+\label{app:nstar}
+The v1 release restricted the oracle filter to the first listed source type of each question (\texttt{meta\_first}); the revision uses all source types of the question (\texttt{meta\_in}). The exact-search lift differs by at most $0.005$ at every size up to $100\text{k}$ of the round-robin ladders and by at most $0.015$ on the uniform, composition-proportional and full-pool ladders, and \texttt{meta\_in} coincides with the filter built from the gold documents' own source types on the primary-200 bank and for $399$ of the $400$ questions of the larger bank. The sustained-collapse threshold $N^\star(\tau)=\min\{N:\Delta_{\mathrm{meta}}(N')<\tau\ \forall N'\ge N\}$ of the v1 release, with $\tau{=}0.10$, gives $15\text{k}$ (OpenAI, $n{=}200$), $5\text{k}$ ($n{=}400$), and $100\text{k}$ (Titan); because the lift shows no detected trend and lies near $\tau$ (Table~\ref{tab:lift}), $N^\star$ is set by sampling noise and is not reported as a result.
+
+\section{Validation Harness}
+\label{app:integrity}
+Every result file is checked by a harness that fails closed: schema and provenance of each file; list invariants on all exact lists (containment of filtered lists, nested-corpus consistency, score monotonicity; $0$ violations); search-mode truth (a file claiming approximate search needs plan evidence, one claiming exact search must show no HNSW index scan; the exception is the HNSW build-replicate file, whose stored plan flag is a false negative of a name-based check and whose plan evidence is the rebuild check of Appendix~\ref{app:exec}); query-vector provenance (each vector against its fingerprint and a fresh embedding of its text); an independent second implementation of the headline statistics; data hygiene; and a registry of the manuscript's headline claims against the artifacts. Deliberate corruptions (a swapped query vector, a metadata list equal to the raw list, a dropped top document, an exact file labeled approximate, a claim off by $0.01$, among others) are each detected. The v1 release would have failed this harness: its approximate-search cells carried no plan evidence and its $n{=}400$ bank used the wrong vector for $40$ questions.
+
+\section{Secondary Embedder Ladder (Titan V2)}
+\label{app:titan}
+Table~\ref{tab:exact_titan} gives the Titan primary-200 ladder under exact search at all nine sizes, raw and filtered, in the same form as Table~\ref{tab:exact200} (artifact \texttt{exact\_ladder\_titan\_primary200.json}; summary in Table~\ref{tab:drift}). The protocol differs from the OpenAI arm in the embedding model (Bedrock \texttt{amazon.titan-\allowbreak embed-\allowbreak text-\allowbreak v2:0}, $D{=}1024$, unit normalization) and in the input cap ($24{,}000$ characters; $90$ documents truncated, $5$ of them gold anchors); the pins and the \texttt{scale\_rank}${<}N$ sets are identical ($99{,}998$ documents at $100\text{k}$).
+
+\input{generated/tab_exact_titan}
+
+\paragraph{Input truncation.}
+The Titan arm truncated $90$ documents at a $24{,}000$-character cap (among them $5$ of the $627$ gold anchors), the OpenAI arm $11$ documents at $8{,}191$ tokens. Only two primary questions have a gold document that Titan saw truncated; excluding them changes Hit@10 by at most $0.008$ (OpenAI) and $0.003$ (Titan) at $5\text{k}$, $50\text{k}$, and $100\text{k}$ and the paired embedder comparisons by at most $0.005$. To remove the difference altogether we re-embedded these $90$ documents with the OpenAI model using, byte for byte, the $24{,}000$-character text that Titan embedded (for every other ladder document the two inputs were already identical; artifact \texttt{matched\_truncation\_openai\_primary200}), and re-ran the exact OpenAI ladder with the $90$ vectors replaced; merging the same lists with the original vectors reproduces every published list, which checks the procedure. With identical inputs for both embedders, raw Hit@10 falls $0.800{\to}0.585$ (drop $0.215$, $[0.160,0.275]$, against $0.210$), only three question--size Hit@10 flags change (all raw), filtered Hit@10 is unchanged at every size, and the OpenAI-minus-Titan difference in the raw drop is $+0.040$ ($90\%$ interval $[-0.015,+0.095]$, against $+0.035$), with the same equivalence verdicts. The embedder comparison therefore does not depend on the truncation rule.
+
+
+\section{Equivalence Analysis}
+\label{app:equiv}
+Table~\ref{tab:equiv} lists the equivalence quantities reported in the text (all nine sizes of each are in the artifact \texttt{analysis\_equivalence}), each with its $90\%$ paired bootstrap interval and verdict at $\delta{=}0.05$ and $\delta{=}0.10$; ``yes'' means the interval lies strictly inside $(-\delta,+\delta)$ and ``no'' means it does not.
+
+\input{generated/tab_equiv}
+
+\section{Search Execution and Pool Details}
+\label{app:exec}
+\subsection{Approximate-Search Settings}
+The single index holds the $99{,}998$ ladder documents plus $3{,}035$ pool documents ranked beyond the ladder ($3{,}036$ on the original copy) for OpenAI, and the $99{,}998$ ladder documents for Titan. It is queried with $\mathrm{ef\_search}{=}200$, \texttt{hnsw.iterative\_scan=relaxed\_order}, and the predicate $\mathrm{scale\_rank}<N$. The same tables carry B-tree indexes on \texttt{scale\_rank} and \texttt{source\_type} (\texttt{idx\_chunks\_scale\_rank}, \texttt{idx\_chunks\_source\_type}, and their Titan counterparts), which the planner can use instead of the HNSW index. Distances use \texttt{vector\_cosine\_ops}.
+
+\subsection{Query-Planner Audit}
+\paragraph{Which search ran?}
+We recorded the PostgreSQL execution plan (\texttt{EXPLAIN (ANALYZE, BUFFERS)}) for every embedder, condition, scale, and $\mathrm{ef\_search}\in\{200,400,800\}$ on two databases, a frozen copy of the original database and a fresh restore of the same dumps (all cells in the artifacts \texttt{plan\_audit\_5433} and \texttt{plan\_audit\_5434}; all $200$ questions at $\mathrm{ef\_search}{=}200$, a $40$-question sample at $400$ and $800$), and the planner's choice alone (plain \texttt{EXPLAIN}) for all $200$ questions in every cell, including every per-size table and $\mathrm{ef\_search}\in\{40,100,200,400,800\}$ (artifact \texttt{plan\_coverage\_full}; it gives the same shares as the \texttt{ANALYZE} audit at $\mathrm{ef\_search}{=}200$ and in every cell where all queries take the same plan, and in the eight filtered cells at $\mathrm{ef\_search}{=}800$ with mixed plans the $40$-question sample differs from the full share by at most $0.05$). The planner decides per statement between an HNSW index scan and an exact scan, and its decision is not determined by the $\mathrm{ef\_search}$ setting alone; it also depends on table statistics and database state, which differ between the two databases: the original table's heap, enlarged by in-place updates, has $13{,}071$ pages against $7{,}360$ on the fresh restore, which raises the estimated cost of an exact scan (see the ablation below). The two databases also differ in memory settings (\texttt{shared\_buffers} 128~MB against 2~GB, \texttt{work\_mem} 4~MB against 64~MB). On the original copy, OpenAI raw queries used the index from $10\text{k}$ up at $\mathrm{ef\_search}{=}200$ but never at $5\text{k}$, and not at all at $400$ or $800$ at any size (the planner chose exact scans). On the fresh restore the same setting $\mathrm{ef\_search}{=}200$ used exact scans for OpenAI raw queries up to $50\text{k}$ and the index only at $75\text{k}$ and $100\text{k}$, while $\mathrm{ef\_search}{=}800$ used the index again at $10\text{k}$ and above. A setting such as ``HNSW with $\mathrm{ef\_search}{=}200$'' therefore does not say whether an approximate or an exact search ran, and the v1 ladder was a mixture of the two: exact at $5\text{k}$, approximate from $10\text{k}$. This inflated the early step between those sizes by about $0.075$ Hit@10.
+
+
+\paragraph{The $\mathrm{ef\_search}$ ablation.}
+The v1 release reported that raising $\mathrm{ef\_search}$ from $200$ to $400$ at $100\text{k}$ recovers $0.075$ Hit@10 ($0.510{\to}0.585$). The artifact \texttt{search\_mode\_diagnosis\_5434} shows what happened on the original copy: while the planner used the index (ef $100$ to $300$), recall$@10$ against exact search was $0.893$, $0.946$, and $0.967$ and Hit@10 was $0.495$, $0.510$, and $0.530$; at $\mathrm{ef\_search}\ge400$ it switched to an exact scan, whose lists are identical to the exact reference and take about $44$~s per $200$ queries instead of about $1.5$~s. The ``recovery'' was the switch to exact search, not extra graph traversal. Forcing the index at the higher settings (with plan assertions) recovers only part of the gap. The switch is cost-based: the estimated cost of the index plan at $100\text{k}$ rises with $\mathrm{ef\_search}$ (median over the $200$ queries $9{,}838$ at $200$ and $17{,}477$ at $400$; artifact \texttt{search\_mode\_diagnosis\_5434}) and crosses that of the exact plan ($15{,}785$); on the fresh restore the index estimate rises the same way up to $\mathrm{ef\_search}{=}750$ ($29{,}199$) and then drops to $7{,}461$ at $800$, below the exact plan ($10{,}110$), so the planner returns to the index. The drop follows from pgvector~0.8.6's cost function, which subtracts a discount for vectors stored out of line (TOAST) once the estimated number of index pages read exceeds the table's heap pages: on the fresh restore ($7{,}360$ heap pages) that happens between $750$ and $800$, whereas the original copy's heap, enlarged by in-place updates to $13{,}071$ pages, is not crossed below the maximum $\mathrm{ef\_search}$ of $1{,}000$ (artifact \texttt{planner\_cost\_probe}). The same page counts make the exact plan cheaper on the fresh restore ($10{,}110$ against $15{,}785$), which is why its index is abandoned already at $\mathrm{ef\_search}{=}300$.
+
+
+\paragraph{Further sources of approximate-search variation.}
+(i)~With \texttt{hnsw.iterative\_scan=relaxed\_order}, up to $2.5\%$ of the questions ($0$ to $5$ per pair of neighboring sizes) had neighboring-size-filtered lists whose members appear in swapped order on the original copy ($9$ question-pair swaps in total; the first-type-filtered lists also violate raw-to-filter containment, that is, a raw top-$10$ document of the filtered type is missing from the filtered top $10$, in $56$ of $1{,}800$ filtered question-size lists: $16$, $14$, $12$, $12$, $1$ and $1$ at $10\text{k}$, $15\text{k}$, $20\text{k}$, $25\text{k}$, $40\text{k}$ and $50\text{k}$ and none at the other sizes, while no exact list does; the question identifiers of both kinds are in the artifact \texttt{v1\_list\_violations\_openai}), versus none under \texttt{strict\_order}. (ii)~Two indexes built from the same dump differ slightly, so HNSW results are build-dependent (at $100\text{k}$, Hit@10 $0.510$ and $0.540$), whereas exact search is identical. The same holds for repeated sweeps of the original database itself: two \texttt{ef\_search}${=}200$ runs at $100\text{k}$ made on different dates (the first and the ablation sweep) have equal Hit@10 ($0.510$) but differ in Hit@1 ($0.305$ against $0.300$), Hit@5 ($0.460$ against $0.465$), and MRR ($0.365$ against $0.364$), consistent with this build- and state-dependence of a table that had received in-place updates. (iii)~Exact lists contain no score ties at ranks ten and eleven, so tie-breaking cannot change a Hit@10 flag.
+
+Table~\ref{tab:planaudit} gives the share of queries whose execution plan used the HNSW index, on the frozen original database copy and on a fresh restore, for both embedders, the raw and the filtered condition, each size, and each \texttt{ef\_search}. It shows the planner dependence for every arm. At $\mathrm{ef\_search}{=}200$ Titan raw used the index only at $75\text{k}$ and $100\text{k}$ on the original copy (only at $100\text{k}$ on the fresh restore) and ran exact scans at all smaller sizes. The v1 Titan lists nevertheless equal exact search at every size because the v1 sweep reused a generic prepared plan, an exact scan, at the larger sizes (Appendix~\ref{app:corrections}). Filtered queries used the index for only part of the questions, and on the original copy OpenAI filtered queries did so only from $40\text{k}$ up at $\mathrm{ef\_search}{=}200$. The two databases also differ in table statistics: on the original copy the main tables had last been analyzed by autovacuum (OpenAI on 27 September, Titan on 23 September 2026, with $6{,}890$ Titan rows modified since), whereas the fresh restore and every per-size table were analyzed explicitly after loading (artifact \texttt{plan\_coverage\_full}). On the per-size tables the planner used the index for all $200$ questions at every size for $\mathrm{ef\_search}\le200$, and chose an exact scan only at $5\text{k}$ for $400$ and at $5\text{k}$ and $10\text{k}$ for $800$. Table~\ref{tab:efplanner} shows the planner behavior behind the earlier \texttt{ef\_search} ablation. Table~\ref{tab:perNcap} lists, for the dedicated per-size indexes, table and index size, build time, and median and 95th-percentile query latency. Table~\ref{tab:poolcounts} gives the number of documents per source at every ladder size, including the sizes at which the small sources are exhausted. The complete per-cell plans are in the artifacts named in Sec.~\ref{sec:planner}; the per-cell recall against exact search is in \texttt{hnsw\_recall\_by\_cell\_5433} and \texttt{hnsw\_recall\_by\_cell\_5434} (single index) and \texttt{per\_n\_hnsw\_eval\_openai} and \texttt{per\_n\_hnsw\_eval\_titan} (per-size indexes), and the per-size build times and latencies in \texttt{per\_n\_index\_build\_*}.
+
+\subsection{Per-Size Index Details}
+The single-index configuration above queries one graph over all documents, so it never measures an index that holds only $N$ documents. For each embedder and each ladder size we therefore built a separate table with exactly the first $N$ documents and its own HNSW index ($m{=}16$, $\mathrm{ef\_construction}{=}64$), queried it without any size predicate, and compared every result list with the exact reference list of the same question (Table~\ref{tab:perNrecall}). Three timed passes per cell gave identical metrics, as expected for a fixed index.
+
+\paragraph{Approximation loss tends to grow with $N$.}
+For OpenAI at $\mathrm{ef\_search}{=}200$, recall@10 against exact search falls from $0.996$ at $5\text{k}$ through $0.979$ at $25\text{k}$ and $0.967$ at $50\text{k}$ to $0.958$ at $100\text{k}$, and the Hit@10 loss relative to exact search rises from $0.005$ to $0.025$, $0.045$, and $0.050$. Raising $\mathrm{ef\_search}$ to $800$ restores recall to $0.9995$ at $5\text{k}$ (Table~\ref{tab:perNrecall}) but only to $0.986$ at $100\text{k}$ (loss $0.025$), while lowering it to $40$ costs $0.065$--$0.140$. Approximation therefore adds to the drift: with $\mathrm{ef\_search}{=}200$ the Hit@10 decline from $5\text{k}$ to $100\text{k}$ is about $0.255$ instead of the exact-search $0.210$, and about $0.235$ at $\mathrm{ef\_search}{=}800$. Four further builds per size with shuffled insertion order (\texttt{hnsw\_build\_replicates\_openai}) reproduce these values: the mean Hit@10 loss rises from $0.008$ at $5\text{k}$ to $0.046$ at $100\text{k}$ (standard deviation $0.003$ to $0.010$; $0.020$ at $20\text{k}$ and $0.039$ at $75\text{k}$ break strict monotonicity), and recall@10 falls from $0.996$ to $0.958$ (standard deviation at most $0.005$). A rebuild of one replicate per size confirmed by \texttt{EXPLAIN}, for the probe query of every cell, an HNSW index scan (artifact \texttt{hnsw\_replicate\_plan\_check}); the rebuilt values differ from the stored ones by at most $0.010$ in Hit@10 and $0.010$ in recall@10, as expected from non-deterministic builds. Titan's index is more accurate at the same settings (recall $0.999$ at $5\text{k}$ and $0.975$ at $100\text{k}$, Hit@10 loss at most $0.015$), so the size of this effect depends on the embedding model as well as on the index parameters.
+
+\paragraph{Relation to the single-index result.}
+The v1 configuration lost $0.070$ Hit@10 already at $5\text{k}$ (forced onto the index), against $0.005$ for a dedicated index, and $0.085$ against $0.045$ at $50\text{k}$; filtering a large graph down to a small corpus costs recall that a deployed index of that size would not lose. At $100\text{k}$, where the filter removes only the $3{,}035$ OpenAI rows beyond the ladder ($2.9\%$ of the graph), the single index loses $0.075$ and the dedicated index $0.050$ (the difference also reflects separate builds), which we do not resolve further because the difference is of the order of the build-to-build gap.
+
+\paragraph{Metadata-filtered queries.}
+With a source-type filter the planner answers selective queries with the source-type B-tree and an exact sort and uses the HNSW index when the filter is less selective, so the plan depends on the question. The plan stored with each cell is that of its first question (Confluence, $14\%$ of the corpus at $5\text{k}$ and $5\%$ at $100\text{k}$), always an exact scan; a separate \texttt{EXPLAIN} showed single-type filters using the B-tree up to $50\text{k}$ and, at $100\text{k}$, the index for the three largest sources. Filtered per-size results therefore mix exact and approximate scans per question and are not interpreted as approximate-search losses; the headline filtered numbers are exact.
+
+\paragraph{Latency and capacity.}
+Table~\ref{tab:perNcap} and the artifacts \texttt{per\_n\_index\_build\_*} give table and index size, build time, and per-query latency. The HNSW index grows linearly, from $41$~MB at $5\text{k}$ to $819$~MB at $100\text{k}$ for OpenAI ($D{=}1536$), with build times of $2$ to $56$~s over five builds per size (OpenAI; the $100\text{k}$ builds, $17$ to $30$~s, are faster than those at $75\text{k}$ because PostgreSQL uses parallel build workers only once the table heap reaches $8$~MB, which here happens between $75\text{k}$ and $100\text{k}$; Appendix~\ref{app:exec}). For memory, we restarted the database before each size so that its buffer cache started empty, ran the $200$ questions twice at $\mathrm{ef\_search}{=}200$, and counted the pages held in PostgreSQL's shared buffers (artifact \texttt{memory\_footprint\_per\_n}): the queries brought $85\%$ ($100\text{k}$) to $100\%$ ($5\text{k}$) of the index into memory, $695$~MB of $819$~MB at $100\text{k}$ for OpenAI and $749$~MB for Titan, plus $11$ to $28$~MB of table and out-of-line vector pages. The working set is therefore close to the whole index, and the index size is the memory to plan for if queries are to be served from memory. Each per-size table was built from scratch with one index build and \texttt{VACUUM ANALYZE} afterwards, so no \texttt{REINDEX} was needed. Median query latency at $\mathrm{ef\_search}{=}200$ rises only from $3.2$~ms to $4.3$~ms over a twenty-fold larger corpus ($6.2$~ms at the 95th percentile) and to about $11$~ms at $\mathrm{ef\_search}{=}800$; exact scans cost $22$~ms at $5\text{k}$ and $40$~ms at $10\text{k}$. These timings are indicative only (shared host, one client, warm caches). Even on a dedicated table the planner sometimes chose a sequential scan (at $5\text{k}$ for $\mathrm{ef\_search}\ge400$, and at $10\text{k}$ for $800$); such cells, marked $\dagger$ in Table~\ref{tab:perNrecall}, show the forced-index result and are not planner-selected behavior.
+
+\subsection{Schedules and Source Groups}
+\paragraph{Order and source exhaustion.}
+For the $41$ primary questions whose first listed source type is Confluence, Hit@10 under the first-type filter stays at $0.829$ from $40\text{k}$ to $100\text{k}$ under both round-robin orderings, because Confluence is exhausted at about $46\text{k}$. Under the all-types filter the same questions give $0.805$ from $40\text{k}$ to $75\text{k}$ and $0.780$ at $100\text{k}$ on the original round-robin ladder. Under the uniform ordering with seed $42$ they keep falling ($0.878$, $0.854$, and $0.829$ at $50\text{k}$, $75\text{k}$, and $100\text{k}$). The log-linear slope is $-0.073$ under the uniform ordering (seed $42$) against $-0.068$, and $-0.076$ and $-0.077$ under the proportional schedules (seeds $0$ and $42$; $-0.084$ and $-0.085$ when the $150\text{k}$ and full-pool points are included, against $-0.073$ for round-robin over the same eleven points; these slopes were not tested for a difference). For Titan, the uniform ordering with seed $42$ also increases the filtered drop by $0.035$ ($[0.010,0.060]$).
+
+\paragraph{Drift by source group (details).} As a post-hoc, exploratory check we asked whether the headline drop is homogeneous across source groups. Grouping the $200$ primary questions by their listed source types, the $100$ questions that concern only the four smallest sources (Confluence, Jira, GitHub, Fireflies) fall from $0.840$ to $0.680$ ($0.160$) in raw Hit@10 and from $0.920$ to $0.770$ ($0.150$) with the oracle filter; the $86$ that concern only large sources fall from $0.721$ to $0.442$ ($0.279$) raw and from $0.802$ to $0.523$ ($0.279$) filtered; the remaining $14$ mix both kinds. Under round-robin the difference between the two groups' raw drops is $0.119$ (bootstrap $95\%$ interval over questions within each group, $[0.001,0.240]$), but it is $0.096$ ($[-0.022,0.214]$) under round-robin with seed $0$, $0.054$ and $0.064$ under the two uniform orderings, $0.089$ to $0.144$ under the proportional schedules (most intervals include zero), and $-0.027$ to $-0.047$ for Titan ($-0.029$, $[-0.137,0.076]$ under round-robin). The decline is therefore present in both groups, but a dependence of its size on the source group is not established, the intervals are question bootstraps that are not clustered by benchmark identifier, and we do not explain it. Both groups show the rise of the lift beyond $100\text{k}$ (small $0.090$ to $0.140$, large $0.081$ to $0.140$); as described above, for the small-source group it comes entirely from the unfiltered side, because their filter partitions no longer grow.
+
+\subsection{Pool and Table Details}
+\paragraph{Pool details.}
+Gmail and Slack are each cut at $40{,}000$ documents (eight archive slices each). Relative to the benchmark's published counts, four documents are missing from the extraction (Jira $6{,}118$ of $6{,}120$, Google Drive $25{,}107$ of $25{,}108$, HubSpot $15{,}016$ of $15{,}017$). Confluence has $5{,}192$ entries with $5{,}189$ distinct identifiers: three identifiers occur twice at different ranks, and the database keeps one row each. The original database copy kept a later rank for three of them, so it has $99{,}997$ distinct documents below rank $100{,}000$, against $99{,}998$ on the fresh restore. Exact search on both databases returns identical lists for all $4{,}800$ question-by-condition lists at $5\text{k}$, $50\text{k}$, and $100\text{k}$ (both embedders).
+
+\input{generated/tab_plan_audit}
+
+\input{generated/tab_ef_planner}
+
+\input{generated/tab_perN_capacity}
+
+\input{generated/tab_pool_counts}
+
+\section{Corrections to the Earlier Release}
+\label{app:corrections}
+An earlier public release of this study (v1) is archived with the repository. This paper replaces it. This appendix collects every item of v1 that was wrong or weaker than reported.
+
+\emph{(1) Search mode.} v1 reported its curves from one HNSW index queried with $\mathrm{ef\_search}{=}200$. The planner chose an exact scan or the index depending on database state (Sec.~\ref{sec:planner}), so v1 mixed exact and approximate search: exact at $5\text{k}$ and approximate from $10\text{k}$. Its early step $0.795{\to}0.660$ is $0.795{\to}0.735$ under exact search, and its OpenAI lift of $+0.130$ at $100\text{k}$ is $+0.080$, because the metadata run was compared with an approximate baseline that had lost $0.075$ Hit@10. Compared with exact search, for OpenAI the two agree at $5\text{k}$ ($0.795$), but at $50\text{k}$ and $100\text{k}$ the HNSW Hit@10 is $0.085$ and $0.075$ lower than exact ($0.555$ vs.\ $0.640$ and $0.510$ vs.\ $0.585$), with $17$ and $15$ of $200$ questions differing in their Hit@10 flag. For Titan the published ``HNSW'' lists are identical to the exact lists for all $200$ questions at all nine sizes, in both the raw and the first-type-filtered condition ($3{,}600$ lists), so the v1 Titan arm was in effect exact search throughout. A replay of the v1 query sequence on the original copy (artifact \texttt{titan\_v1\_plan\_replay}) shows why, even though that copy plans an individual Titan query at $75\text{k}$ or $100\text{k}$ with the index: the v1 Titan script sent the size bound as a query parameter through a driver (psycopg~3) that prepares a statement after five executions, and from $40\text{k}$, where the bound no longer fits a 16-bit integer and a new statement is prepared, PostgreSQL's plan cache switched to a generic plan, which EXPLAIN shows as a B-tree scan on the size column with an exact sort (the plan built for the actual values uses the HNSW index), for every query at $75\text{k}$ and $100\text{k}$. The replay reproduces exact lists at all nine sizes, whereas the same queries planned with their values use the index at $75\text{k}$ and $100\text{k}$ and match exact search for only $176$ and $178$ of $200$ raw questions; the v1 comparison of the two embedders therefore compared a partly approximate OpenAI sweep with an exact Titan sweep. Part of the published OpenAI decline and of the v1 lift at $100\text{k}$ ($+0.130$ against $+0.085$ under exact search with the same first-type filter, $+0.080$ with the all-types filter; Sec.~\ref{sec:lift}) were thus properties of the approximate index.
+
+\emph{(2) The $\mathrm{ef\_search}$ ablation.} The reported gain of $0.075$ from raising $\mathrm{ef\_search}$ from $200$ to $400$ was a switch to an exact scan (Sec.~\ref{sec:planner}).
+
+\emph{(3) Query vectors of the $400$-question bank.} v1 reported $0.710{\to}0.468$ for this bank. For $40$ metadata questions the cached query vector belonged to a different question, because the cache was keyed by an identifier shared between question types. We re-embedded the $200$ additional questions, keyed the lookup by identifier and type, and checked the cached vectors of the primary questions against fresh embeddings (cosine $0.9968$ to $1.0$, against at most $0.724$ between different questions; artifacts \texttt{query\_vector\_provenance\_openai} and \texttt{query\_vector\_pairwise\_openai}). All $400$ vectors are fingerprinted. The corrected result is $0.7725{\to}0.5675$.
+
+\emph{(4) BM25 text.} v1 truncated BM25 text at $4$k characters, text the dense model never saw, and counted the title twice. BM25 now indexes the text the dense model embedded (Sec.~\ref{sec:bm25}).
+
+\emph{(5) The oracle filter.} v1 kept only the first listed source type; the filter now uses all listed types (Appendix~\ref{app:legacy}).
+
+\emph{(6) The threshold $N^\star$ and embedder dependence.} $N^\star$ proved unstable and is not reported as a finding (Appendix~\ref{app:nstar}). The description of the lift as embedder-dependent was an artifact of the approximate baseline.
+
+\emph{(7) Evaluation identifiers.} Before unique \texttt{question\_id::question\_type} keys, duplicate identifiers across question types produced conflicting Hit@10 flags on the same list. All results use unique keys and define Hit@$k$ as membership of a gold document in the top $k$.
+
+\section*{Acknowledgment}
+The author thanks Nishant Sharma, Monish Raut, and Mohammed Perwaiz Alam for their encouragement and support. They did not take part in the research or the writing, and they are not responsible for its content.
+
+The author used artificial intelligence (AI) coding and writing assistants---Cursor Composer, xAI Grok, Anthropic Claude, and Google Gemini---for literature search assistance, LaTeX drafting support, and manuscript reorganization (Introduction through Conclusion structure and wording drafts). In the revision of this paper, AI coding agents (Cursor Composer, xAI Grok~4.7, and Anthropic Claude) implemented the analysis, simulation, table-generation, and validation scripts from written specifications; second models (Google Gemini~4, OpenAI GPT-5.6, and xAI Grok~4.7) reviewed scripts and results (they found and led to the correction of several defects, among them forced-index experiments that silently ran exact scans); and an AI assistant (Anthropic Claude Sonnet~5.5 and Claude Opus~5.5, used through Claude Code) coordinated the work and drafted the revised text of all sections and appendices. The author conceived and directed the study, chose the research questions, decided which controls to run, and interpreted the results, discussing directions and ideas with an AI assistant throughout; the validation checks were written by AI agents and reviewed by the author. Every number in the tables of this paper is generated from the published artifact files by script.
+Language models (OpenAI \texttt{gpt-4o-mini}, \texttt{gpt-4o} and GPT-5.6 Terra, Google Gemini~4, xAI Grok~4.7) were used as judges in the L3/L4 audits and the displaced-document audit (Sec.~\ref{sec:threats}); these audits are model-judged corroboration, not human labeling.
+AI systems are not authors, and the author takes full responsibility for the content of this paper. All scientific claims, experimental design choices, reported primary (L1) metrics, exact-control numbers, and final wording were reviewed by the author and independently checked by AI reviewers and automated validators; the research idea and study protocol are the author's own.
+This disclosure follows IEEE guidance on AI-assisted manuscripts~\cite{ieee2024aipolicy}.
+
+\begin{thebibliography}{00}
+\bibitem{lewis2020rag}
+P.~Lewis \emph{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~33, 2020, pp.~9459--9474.
+\bibitem{karpukhin2020dpr}
+V.~Karpukhin \emph{et al.}, ``Dense passage retrieval for open-domain question answering,'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2020, pp.~6769--6781, doi: 10.18653/v1/2020.emnlp-main.550.
+\bibitem{ni2021large}
+J.~Ni \emph{et al.}, ``Large dual encoders are generalizable retrievers,'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2022, pp.~9844--9855, doi: 10.18653/v1/2022.emnlp-main.669.
+\bibitem{fang2024drscale}
+Y.~Fang, J.~Zhan, Q.~Ai, J.~Mao, W.~Su, J.~Chen, and Y.~Liu, ``Scaling laws for dense retrieval,'' in \emph{Proc. 47th Int. ACM SIGIR Conf. Res. Develop. Inf. Retrieval}, 2024, pp.~1339--1349, doi: 10.1145/3626772.3657743.
+\bibitem{lessllm2025docs}
+J.~Ning, Y.~Kong, Y.~Long, and J.~Callan, ``Less LLM, more documents: Searching for improved RAG,'' 2025, \emph{arXiv:2510.02657}.
+\bibitem{amanbayev2026fanns}
+A.~Amanbayev, B.~Tsan, T.~Dang, and F.~Rusu, ``Filtered approximate nearest neighbor search in vector databases: System design and performance analysis,'' 2026, \emph{arXiv:2602.11443}.
+\bibitem{lu2026pgfvs}
+D.~Lu \emph{et al.}, ``An in-depth study of filter-agnostic vector search on a PostgreSQL database system: Experiments and analysis,'' 2026, \emph{arXiv:2603.23710}.
+\bibitem{shahri2026rcheck}
+S.~M.~Shahri, M.~Prammer, J.~M.~Patel, and A.~Sriraman, ``Analyzing and reducing search quality differences in vector similarity search,'' 2026, \emph{arXiv:2608.25185}.
+\bibitem{ragfusion2026}
+L.~Medrano, A.~Verma, and M.~Chhabra, ``Scaling retrieval augmented generation with RAG fusion: Lessons from an industry deployment,'' 2026, \emph{arXiv:2603.02153}.
+\bibitem{sun2026erb}
+Y.~Sun \emph{et al.}, ``EnterpriseRAG-Bench: A RAG benchmark for company internal knowledge,'' 2026, \emph{arXiv:2605.05253}.
+\bibitem{thakur2021beir}
+N.~Thakur, N.~Reimers, A.~R\"{u}ckl\'{e}, A.~Srivastava, and I.~Gurevych, ``BEIR: A heterogeneous benchmark for zero-shot evaluation of information retrieval models,'' in \emph{Proc. Neural Inf. Process. Syst. Track Datasets Benchmarks (NeurIPS)}, 2021.
+\bibitem{muennighoff2023mteb}
+N.~Muennighoff, N.~Tazi, L.~Magne, and N.~Reimers, ``MTEB: Massive text embedding benchmark,'' in \emph{Proc. 17th Conf. Eur. Chapter Assoc. Comput. Linguistics (EACL)}, 2023, pp.~2014--2037, doi: 10.18653/v1/2023.eacl-main.148.
+\bibitem{reimers2021curse}
+N.~Reimers and I.~Gurevych, ``The curse of dense low-dimensional information retrieval for large index sizes,'' in \emph{Proc. 59th Annu. Meeting Assoc. Comput. Linguistics (ACL), Short Papers}, 2021, pp.~605--611, doi: 10.18653/v1/2021.acl-short.77.
+\bibitem{weller2025limits}
+O.~Weller, M.~Boratko, I.~Naim, and J.~Lee, ``On the theoretical limitations of embedding-based retrieval,'' 2025, \emph{arXiv:2508.21038}.
+\bibitem{malkov2018hnsw}
+Y.~A.~Malkov and D.~A.~Yashunin, ``Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~42, no.~4, pp.~824--836, Apr.~2020, doi: 10.1109/TPAMI.2018.2889473.
+\bibitem{johnson2021faiss}
+J.~Johnson, M.~Douze, and H.~J\'{e}gou, ``Billion-scale similarity search with GPUs,'' \emph{IEEE Trans. Big Data}, vol.~7, no.~3, pp.~535--547, Jul.~2021, doi: 10.1109/TBDATA.2019.2921572.
+\bibitem{subramanya2019diskann}
+S.~Jayaram~Subramanya, F.~Devvrit, H.~V.~Simhadri, R.~Krishnaswamy, and R.~Kadekodi, ``DiskANN: Fast accurate billion-point nearest neighbor search on a single node,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~32, 2019.
+\bibitem{aumuller2020annb}
+M.~Aum\"{u}ller, E.~Bernhardsson, and A.~Faithfull, ``ANN-Benchmarks: A benchmarking tool for approximate nearest neighbor algorithms,'' \emph{Inf. Syst.}, vol.~87, Art.~no.~101374, Jan.~2020, doi: 10.1016/j.is.2019.02.006.
+\bibitem{wang2021milvus}
+J.~Wang \emph{et al.}, ``Milvus: A purpose-built vector data management system,'' in \emph{Proc. Int. Conf. Manage. Data (SIGMOD)}, 2021, pp.~2614--2627, doi: 10.1145/3448016.3457550.
+\bibitem{gollapudi2023filtered}
+S.~Gollapudi \emph{et al.}, ``Filtered-DiskANN: Graph algorithms for approximate nearest neighbor search with filters,'' in \emph{Proc. ACM Web Conf. (WWW)}, 2023, pp.~3406--3416, doi: 10.1145/3543507.3583552.
+\bibitem{pan2024vdbms}
+J.~J.~Pan, J.~Wang, and G.~Li, ``Survey of vector database management systems,'' \emph{VLDB J.}, vol.~33, no.~5, pp.~1591--1615, 2024, doi: 10.1007/s00778-024-00864-x.
+\bibitem{patel2024acorn}
+L.~Patel, P.~Kraft, C.~Guestrin, and M.~Zaharia, ``ACORN: Performant and predicate-agnostic search over vector embeddings and structured data,'' \emph{Proc. ACM Manage. Data}, vol.~2, no.~3, pp.~1--27, May~2024, doi: 10.1145/3654923.
+\bibitem{es2024ragas}
+S.~Es, J.~James, L.~Espinosa-Anke, and S.~Schockaert, ``RAGAs: Automated evaluation of retrieval augmented generation,'' in \emph{Proc. 18th Conf. Eur. Chapter Assoc. Comput. Linguistics: System Demonstrations}, 2024, pp.~150--158, doi: 10.18653/v1/2024.eacl-demo.16.
+\bibitem{gao2023ragsurvey}
+Y.~Gao \emph{et al.}, ``Retrieval-augmented generation for large language models: A survey,'' 2023, \emph{arXiv:2312.10997}.
+\bibitem{zeng2025sparse}
+H.~Zeng, J.~Killingback, and H.~Zamani, ``Scaling sparse and dense retrieval in decoder-only LLMs,'' 2025, \emph{arXiv:2502.15526}.
+\bibitem{pgvector}
+A.~Kane, ``pgvector: Open-source vector similarity search for Postgres,'' GitHub repository. Accessed: Nov.~11, 2026. [Online]. Available: \url{https://github.com/pgvector/pgvector}
+\bibitem{openai2024embed}
+OpenAI, ``New embedding models and API updates,'' Jan.~2024. Accessed: Nov.~11, 2026. [Online]. Available: \url{https://openai.com/index/new-embedding-models-and-api-updates/}
+\bibitem{aws2024titan}
+Amazon Web Services, ``Amazon Titan Text Embeddings models,'' \emph{Amazon Bedrock User Guide}. Accessed: Nov.~11, 2026. [Online]. Available: \url{https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html}
+\bibitem{efron1993bootstrap}
+B.~Efron and R.~J.~Tibshirani, \emph{An Introduction to the Bootstrap}. New York, NY, USA: Chapman \& Hall/CRC, 1994, doi: 10.1201/9780429246593.
+\bibitem{robertson2009bm25}
+S.~Robertson and H.~Zaragoza, ``The probabilistic relevance framework: BM25 and beyond,'' \emph{Found. Trends Inf. Retr.}, vol.~4, nos.~1--2, pp.~1--174, 2009, doi: 10.1561/1500000019.
+\bibitem{smucker2007significance}
+M.~D.~Smucker, J.~Allan, and B.~Carterette, ``A comparison of statistical significance tests for information retrieval evaluation,'' in \emph{Proc. 16th ACM Conf. Inf. Knowl. Manage. (CIKM)}, 2007, pp.~623--632, doi: 10.1145/1321440.1321528.
+\bibitem{cormack2009rrf}
+G.~V.~Cormack, C.~L.~A.~Clarke, and S.~Buettcher, ``Reciprocal rank fusion outperforms Condorcet and individual rank learning methods,'' in \emph{Proc. 32nd Int. ACM SIGIR Conf. Res. Develop. Inf. Retrieval}, 2009, pp.~758--759, doi: 10.1145/1571941.1572114.
+\bibitem{chen2024densex}
+T.~Chen \emph{et al.}, ``Dense X retrieval: What retrieval granularity should we use?'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2024, pp.~15159--15177, doi: 10.18653/v1/2024.emnlp-main.845.
+\bibitem{khattab2020colbert}
+O.~Khattab and M.~Zaharia, ``ColBERT: Efficient and effective passage search via contextualized late interaction over BERT,'' in \emph{Proc. 43rd Int. ACM SIGIR Conf. Res. Develop. Inf. Retrieval}, 2020, pp.~39--48, doi: 10.1145/3397271.3401075.
+\bibitem{ieee2024aipolicy}
+IEEE, ``Author guidelines for artificial intelligence (AI)-generated text,'' Apr.~2024. Accessed: Nov.~11, 2026. [Online]. Available: \url{https://open.ieee.org/author-guidelines-for-artificial-intelligence-ai-generated-text/}
+\end{thebibliography}
+
+\begin{IEEEbiography}[{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{author.jpg}}]{Bhargava Chary Peddapudi}
+received the M.S.\ degree in applied computer science from Northwest Missouri State University, Maryville, MO, USA, in 2015.
+He is an independent researcher based in the San Francisco Bay Area, CA, USA.
+His research interests include retrieval-augmented generation (RAG) evaluation, metadata-aware vector retrieval, and scaling behavior of approximate nearest-neighbor indexes.
+\end{IEEEbiography}
+
+\EOD
+\end{document}

@@ -11,7 +11,8 @@
    "dsid_f292876dbb47462d85997383af306490",
    "dsid_feb1e9063ebb4947bb4f935393c01f0f"
   ],
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.openai.primary200.raw.hit10.5k",
@@ -88,7 +89,8 @@
    "hit_at_10"
   ],
   "expected": 0.875,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.openai.primary200.meta_first.hit10.50k",
@@ -105,7 +107,8 @@
    "hit_at_10"
   ],
   "expected": 0.715,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.openai.primary200.meta_first.hit10.100k",
@@ -265,7 +268,8 @@
    "hit_at_10"
   ],
   "expected": 0.87,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.titan.primary200.meta_first.hit10.50k",
@@ -282,7 +286,8 @@
    "hit_at_10"
   ],
   "expected": 0.75,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.titan.primary200.meta_first.hit10.100k",
@@ -299,7 +304,8 @@
    "hit_at_10"
   ],
   "expected": 0.69,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.titan.primary200.meta_in.hit10.5k",
@@ -479,7 +485,7 @@
   "expected": 11,
   "tolerance": 0,
   "tex_strings": [
-   "$11$ documents affected"
+   "$11$ documents at $8{,}191$ tokens for OpenAI"
   ]
  },
  {
@@ -746,7 +752,8 @@
    "n_violations"
   ],
   "expected": 56,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "old.hnsw.nested_corpus.n_violations",
@@ -758,7 +765,8 @@
    "n_violations"
   ],
   "expected": 526,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "plan.5434.openai.raw.ef200.5k.n_hnsw",
@@ -778,7 +786,8 @@
    "frac_hnsw"
   ],
   "expected": 0.0,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "plan.5434.openai.raw.ef200.10k.frac_hnsw",
@@ -798,7 +807,8 @@
    "frac_hnsw"
   ],
   "expected": 1.0,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "plan.5434.openai.raw.ef200.10k.n_plans",
@@ -818,7 +828,8 @@
    "n_plans"
   ],
   "expected": 200,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "exact.openai.primary200.raw.hit1.5k",
@@ -1046,7 +1057,7 @@
   "expected": 0.05,
   "tolerance": 0,
   "tex_strings": [
-   "but not for Titan ($0.050$, $[-0.020,0.120]$)"
+   "Relative to Titan it is $0.050$ ($[-0.020,0.120]$)"
   ]
  },
  {
@@ -1061,7 +1072,7 @@
   "expected": 0.0,
   "tolerance": 0,
   "tex_strings": [
-   "it changes by $0.000$ ($90\\%$ interval $[-0.040,+0.040]$)"
+   "the lift changes by $0.000$ for OpenAI ($90\\%$ interval $[-0.040,+0.040]$)"
   ]
  },
  {
@@ -1144,7 +1155,7 @@
   },
   "tolerance": 0.01,
   "tex_strings": [
-   "the slope against $\\log_{10}N$ at $n{=}400$ is $-0.017$ ($90\\%$ interval $[-0.041,+0.006]$)"
+   "the slope against $\\log_{10}N$ is $-0.017$ ($90\\%$ interval $[-0.041,+0.006]$)"
   ]
  },
  {
@@ -1200,7 +1211,7 @@
   "expected": 0.185,
   "tolerance": 0,
   "tex_strings": [
-   "drop is $0.185$ for fusion"
+   "fusion loses $0.185$"
   ]
  },
  {
@@ -1215,7 +1226,7 @@
   "expected": 0.091448,
   "tolerance": 0,
   "tex_strings": [
-   "0.091$ ($5\\text{k}$)"
+   "$0.091$ at $5\\text{k}$"
   ]
  },
  {
@@ -1659,7 +1670,8 @@
    "n_truncated"
   ],
   "expected": 93,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "pool.prop_s42.raw.100k",
@@ -1678,7 +1690,7 @@
   ],
   "expected": 0.595,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "pool.prop_s0.raw.100k",
@@ -1697,7 +1709,7 @@
   ],
   "expected": 0.575,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "pool.rr_full.raw.full",
@@ -1765,7 +1777,7 @@
   "expected": 38,
   "tolerance": 0,
   "tex_strings": [
-   "marked $38$ of the $420$ non-gold top-ten documents"
+   "marked $38$ of the $420$ as fully answering"
   ]
  },
  {
@@ -1779,7 +1791,7 @@
   "expected": 34,
   "tolerance": 0,
   "tex_strings": [
-   "within $100$ for $34$"
+   "within rank $100$ for $34$"
   ]
  },
  {
@@ -1985,7 +1997,7 @@
   ],
   "expected": 12,
   "tolerance": 0.0005,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "poolcounts.total.100k",
@@ -1996,7 +2008,8 @@
    "100000"
   ],
   "expected": 99998,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "poolcounts.total.50k",
@@ -2007,7 +2020,8 @@
    "50000"
   ],
   "expected": 49999,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "poolcounts.confluence.100k",
@@ -2019,7 +2033,8 @@
    "confluence"
   ],
   "expected": 5189,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "chunk.over512.fraction",
@@ -2048,7 +2063,8 @@
    "index_scan_used"
   ],
   "expected": true,
-  "tolerance": 0
+  "tolerance": 0,
+  "tex_strings": null
  },
  {
   "id": "audit_v3.K_both",
@@ -2061,7 +2077,7 @@
   "expected": 0,
   "tolerance": 0,
   "tex_strings": [
-   "Neither judge rated any of the $420$ documents as fully answering"
+   "found no fully answering substitute among the $420$ candidates examined"
   ]
  },
  {
@@ -2074,7 +2090,7 @@
   ],
   "expected": 0,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.n_pairs",
@@ -2086,7 +2102,7 @@
   ],
   "expected": 420,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.fp_gemini_n",
@@ -2101,7 +2117,7 @@
   "expected": 140,
   "tolerance": 0,
   "tex_strings": [
-   "All $140$ random and near-miss controls were rejected"
+   "Both judges rejected all $140$ random and near-miss controls"
   ]
  },
  {
@@ -2116,7 +2132,7 @@
   ],
   "expected": 0,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.fp_gemini_k",
@@ -2130,7 +2146,7 @@
   ],
   "expected": 0,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.pos_n",
@@ -2145,6 +2161,7 @@
   "expected": 44,
   "tolerance": 0,
   "tex_strings": [
+   "of $44$ as fully answering",
    "of $44$ cases"
   ]
  },
@@ -2176,7 +2193,7 @@
   ],
   "expected": 0.795,
   "tolerance": 0.001,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.pos_fp_gemini",
@@ -2206,7 +2223,7 @@
   ],
   "expected": 22,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.terra_full_n",
@@ -2218,7 +2235,7 @@
   ],
   "expected": 38,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.terra_full_no_gemini",
@@ -2246,7 +2263,7 @@
   ],
   "expected": 37,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "audit_v3.old_confirmed",
@@ -2259,7 +2276,7 @@
   "expected": 0,
   "tolerance": 0,
   "tex_strings": [
-   "none of the $13$ earlier questions was confirmed"
+   "None of the $13$ earlier questions was confirmed"
   ]
  },
  {
@@ -2289,7 +2306,7 @@
   "expected": 5,
   "tolerance": 0,
   "tex_strings": [
-   "rated only $5$ and $4$ of the $44$ as fully answering"
+   "rated only $5$ and $4$ of $44$ as fully answering"
   ]
  },
  {
@@ -2304,7 +2321,7 @@
   ],
   "expected": 4,
   "tolerance": 0,
-  "tex_strings": []
+  "tex_strings": null
  },
  {
   "id": "bm25var.tokens8191.est",
@@ -2407,7 +2424,7 @@
   "expected": -0.0762,
   "tolerance": 0.0006,
   "tex_strings": [
-   "it is $-0.076$ and $-0.077$ (seeds $0$ and $42$"
+   "$-0.076$ and $-0.077$ under the proportional schedules (seeds $0$ and $42$"
   ],
   "tex_files": [
    "papers/ieee-vector-drift/access/main.tex"
@@ -2918,7 +2935,7 @@
   "expected": 0.02,
   "tolerance": 1e-09,
   "tex_strings": [
-   "increases the raw drop by $0.020$"
+   "increases Titan's raw drop, by $0.020$"
   ],
   "tex_files": [
    "papers/ieee-vector-drift/access/main.tex"
@@ -3600,7 +3617,7 @@
   "expected": 0.01,
   "tolerance": 1e-09,
   "tex_strings": [
-   "one of the ten intervals excludes zero and two more reach it"
+   "where only one of ten intervals excludes zero"
   ],
   "tex_files": [
    "papers/ieee-vector-drift/access/main.tex"
@@ -3638,6 +3655,160 @@
   ],
   "tex_files": [
    "papers/ieee-vector-drift/access/main.tex"
+  ]
+ },
+ {
+  "id": "bank.eligible_total",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "reconciliation",
+   "eligible_total"
+  ],
+  "expected": 462,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "$462$ eligible questions ($372$ core, $90$ supplemental)"
+  ]
+ },
+ {
+  "id": "bank.dropped_missing_gold.core",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "reconciliation",
+   "files",
+   "questions.jsonl",
+   "missing_gold_document"
+  ],
+  "expected": 98,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "$108$ questions ($98$ core, $10$ supplemental)"
+  ]
+ },
+ {
+  "id": "bank.anchors",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "reconciliation",
+   "pinned_gold_anchors"
+  ],
+  "expected": 627,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "Gold anchors pinned: $627$"
+  ]
+ },
+ {
+  "id": "bank.primary_gold",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "reconciliation",
+   "primary_bank_gold_documents"
+  ],
+  "expected": 272,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "in the primary bank: $272$"
+  ]
+ },
+ {
+  "id": "lift.split.openai.metadata.5k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "openai",
+   "metadata_supplement",
+   "lift_5000"
+  ],
+  "expected": 0.0256,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "$+0.026$ at $5\\text{k}$ and $+0.051$ at $100\\text{k}$"
+  ]
+ },
+ {
+  "id": "lift.split.openai.metadata.100k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "openai",
+   "metadata_supplement",
+   "lift_100000"
+  ],
+  "expected": 0.0513,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "$+0.026$ at $5\\text{k}$ and $+0.051$ at $100\\text{k}$"
+  ]
+ },
+ {
+  "id": "lift.split.openai.core.5k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "openai",
+   "core",
+   "lift_5000"
+  ],
+  "expected": 0.0932,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "against $+0.093$ and $+0.087$"
+  ]
+ },
+ {
+  "id": "lift.split.openai.core.100k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "openai",
+   "core",
+   "lift_100000"
+  ],
+  "expected": 0.087,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "against $+0.093$ and $+0.087$"
+  ]
+ },
+ {
+  "id": "lift.split.titan.metadata.5k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "titan",
+   "metadata_supplement",
+   "lift_5000"
+  ],
+  "expected": 0.1282,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "($+0.128$ and $+0.103$ against $+0.075$ and $+0.068$)"
+  ]
+ },
+ {
+  "id": "lift.split.titan.core.100k",
+  "description": "Final-version question-bank reconciliation / lift split (R1 item 2).",
+  "artifact": "artifacts/published/revision1/lift_by_question_source_primary200.json",
+  "json_path": [
+   "lift_by_source",
+   "titan",
+   "core",
+   "lift_100000"
+  ],
+  "expected": 0.0683,
+  "tolerance": 0.0005,
+  "tex_strings": [
+   "($+0.128$ and $+0.103$ against $+0.075$ and $+0.068$)"
   ]
  }
 ]

@@ -15,6 +15,7 @@ python scripts/erb/revision1/run_exact_ladder.py --embedder titan  --bank primar
 python scripts/erb/revision1/run_exact_ladder.py --embedder openai --bank primary400
 python scripts/erb/revision1/run_exact_ladder.py --verify --out artifacts/published/revision1/exact_ladder_openai_primary200.json
 python scripts/erb/revision1/analyze_exact.py
+python scripts/erb/revision1/lift_by_question_source.py   # question-bank counts (Table 2) and lift for the 39 supplemental vs 161 core questions
 python scripts/erb/revision1/equivalence_analysis.py
 python scripts/erb/revision1/titan_truncation_sensitivity.py
 ```
@@ -49,6 +50,6 @@ python scripts/erb/revision1/make_paper_tables.py
 SKIP_CHROME_RENDER=0 python scripts/erb/revision1/make_paper_figures_rev1.py   # needs Google Chrome for PDF output
 python scripts/erb/revision1/write_artifact_manifest.py
 python scripts/erb/revision1/test_harness_mutations.py
-python scripts/erb/revision1/validate_all.py --tex papers/ieee-vector-drift/access/main.tex
+python scripts/erb/revision1/validate_all.py --tex papers/ieee-vector-drift/final/main.tex
 ```
 `validate_all.py` must report PASS for SCHEMA, INVARIANTS, SEARCH_MODE_TRUTH, QUERY_VECTOR_PROVENANCE, ARTIFACT_PROVENANCE, CROSS_IMPLEMENTATION, DATA_HYGIENE and CLAIM_REGISTRY. Latency numbers depend on the host and are indicative only; recall and Hit@10 are deterministic for exact search and for a fixed index build.
